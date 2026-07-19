@@ -14,29 +14,21 @@ export const AdminPage: React.FC = () => {
   useEffect(() => {
     const checkAdmin = async () => {
       try {
-        const res = await fetch("/api/admin/me", {
-          credentials: "include",
-        });
-
-        if (res.ok) {
-          setIsAuthenticated(true);
-          window.location.reload();
-        }
+        const res = await fetch("/api/admin/me", { credentials: "include" });
+        // Setting state re-renders to the dashboard — no page reload needed.
+        setIsAuthenticated(res.ok);
       } catch {
         setIsAuthenticated(false);
       }
     };
-
     checkAdmin();
   }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-
     const user = getLoggedInUser();
-
     if (!user) {
-      alert("Please login with Strava first");
+      alert("Please connect with Strava first.");
       return;
     }
 
@@ -44,10 +36,7 @@ export const AdminPage: React.FC = () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
-      body: JSON.stringify({
-        password,
-        athleteId: user.id,
-      }),
+      body: JSON.stringify({ password, athleteId: user.id }),
     });
 
     if (res.ok) {
@@ -58,14 +47,11 @@ export const AdminPage: React.FC = () => {
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      setFile(e.target.files[0]);
-    }
+    if (e.target.files && e.target.files[0]) setFile(e.target.files[0]);
   };
 
   const handleUpload = async () => {
     if (!file) return;
-
     setUploading(true);
     setMessage(null);
 
@@ -78,17 +64,10 @@ export const AdminPage: React.FC = () => {
         body: formData,
         credentials: "include",
       });
-
-      if (!response.ok) {
-        throw new Error("Upload failed");
-      }
-
+      if (!response.ok) throw new Error("Upload failed");
       const data = await response.json();
-      setMessage({
-        type: "success",
-        text: `Success! Updated ${data.count} users.`,
-      });
-    } catch (error) {
+      setMessage({ type: "success", text: `Success! Updated ${data.count} users.` });
+    } catch {
       setMessage({
         type: "error",
         text: "Failed to upload file. Please check the format.",
@@ -99,46 +78,48 @@ export const AdminPage: React.FC = () => {
   };
 
   const downloadData = async () => {
-    const res = await fetch("/api/admin/export", {
-      credentials: "include",
-    });
-
+    const res = await fetch("/api/admin/export", { credentials: "include" });
     if (!res.ok) {
       alert("Not authorized");
       return;
     }
-
     const blob = await res.blob();
     const url = window.URL.createObjectURL(blob);
-
     const a = document.createElement("a");
     a.href = url;
     a.download = "leaderboard_data.xlsx";
     a.click();
+    window.URL.revokeObjectURL(url);
   };
 
   if (!isAuthenticated) {
     return (
-      <div className="max-w-md mx-auto mt-20 p-6 bg-white rounded-xl shadow-sm border border-slate-100">
-        <h1 className="text-xl font-bold text-slate-900 mb-4">Admin Access</h1>
-        <form onSubmit={handleLogin} className="space-y-4">
+      <div className="mx-auto mt-16 max-w-md animate-scale-in rounded-2xl border border-hairline bg-card p-8">
+        <div className="mb-6 flex h-12 w-12 items-center justify-center rounded-xl bg-brand-500/10 text-2xl">
+          🔐
+        </div>
+        <h1 className="text-xl font-black text-ink">Admin access</h1>
+        <p className="mt-1 text-sm text-ink-secondary">
+          Enter the admin password to manage leaderboard data.
+        </p>
+        <form onSubmit={handleLogin} className="mt-6 space-y-4">
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">
+            <label className="mb-1.5 block text-sm font-medium text-ink-secondary">
               Password
             </label>
             <input
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+              className="w-full rounded-xl border border-hairline bg-inset px-3.5 py-2.5 text-ink outline-none transition-all placeholder:text-ink-muted focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30"
               placeholder="Enter admin password"
             />
           </div>
           <button
             type="submit"
-            className="w-full bg-orange-600 text-white py-2 rounded-lg font-medium hover:bg-orange-700 transition-colors"
+            className="w-full rounded-xl bg-gradient-brand py-2.5 font-bold text-white transition-all hover:brightness-105 active:scale-[0.98]"
           >
-            Login
+            Log in
           </button>
         </form>
       </div>
@@ -146,87 +127,66 @@ export const AdminPage: React.FC = () => {
   }
 
   return (
-    <div className="max-w-2xl mx-auto p-6 bg-white rounded-xl shadow-sm border border-slate-100">
-      <h1 className="text-2xl font-bold text-slate-900 mb-6">
-        Admin Dashboard
+    <div className="mx-auto max-w-2xl animate-fade-in space-y-6">
+      <h1 className="text-3xl font-black tracking-tight text-ink">
+        Admin dashboard
       </h1>
 
-      <div className="space-y-8">
-        {/* Section 1: Instructions */}
-        <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
-          <h2 className="font-semibold text-blue-900 mb-2">
-            How to update the leaderboard
-          </h2>
-          <ol className="list-decimal list-inside text-sm text-blue-800 space-y-1">
-            <li>Download the current data (Excel) below.</li>
-            <li>Edit the file to fix any incorrect data.</li>
-            <li>
-              Keep the "User ID" column unchanged to update existing users.
-            </li>
-            <li>Upload the file back here to update the site.</li>
-          </ol>
-        </div>
+      <div className="rounded-2xl border border-brand-500/20 bg-brand-500/[0.06] p-5">
+        <h2 className="font-bold text-ink">How to update the leaderboard</h2>
+        <ol className="mt-2 list-inside list-decimal space-y-1 text-sm text-ink-secondary">
+          <li>Download the current data (Excel) below.</li>
+          <li>Edit the file to fix any incorrect data.</li>
+          <li>Keep the "User ID" column unchanged to update existing users.</li>
+          <li>Upload the file back here to update the site.</li>
+        </ol>
+      </div>
 
-        {/* Section 2: Download Template */}
-        <div>
-          <h3 className="text-lg font-medium text-slate-800 mb-3">
-            1. Export Data
-          </h3>
+      <div className="rounded-2xl border border-hairline bg-card p-6">
+        <h3 className="text-sm font-semibold uppercase tracking-wide text-ink-muted">
+          1 · Export data
+        </h3>
+        <button
+          onClick={downloadData}
+          className="mt-3 inline-flex items-center gap-2 rounded-xl border border-hairline bg-inset px-4 py-2.5 text-sm font-semibold text-ink transition-colors hover:border-brand-400/50 hover:text-brand-500"
+        >
+          <svg className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" />
+          </svg>
+          Download current leaderboard (Excel)
+        </button>
+      </div>
+
+      <div className="rounded-2xl border border-hairline bg-card p-6">
+        <h3 className="text-sm font-semibold uppercase tracking-wide text-ink-muted">
+          2 · Upload corrections
+        </h3>
+        <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
+          <input
+            type="file"
+            accept=".xlsx, .xls"
+            onChange={handleFileChange}
+            className="block w-full text-sm text-ink-secondary file:mr-4 file:rounded-full file:border-0 file:bg-brand-500/10 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-brand-500 hover:file:bg-brand-500/20"
+          />
           <button
-            onClick={downloadData}
-            className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 transition-colors"
+            onClick={handleUpload}
+            disabled={!file || uploading}
+            className="shrink-0 rounded-xl bg-gradient-brand px-6 py-2.5 font-bold text-white transition-all hover:brightness-105 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <svg
-              className="w-4 h-4"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
-              />
-            </svg>
-            Download Current Leaderboard (Excel)
+            {uploading ? "Uploading…" : "Update"}
           </button>
         </div>
-
-        {/* Section 3: Upload */}
-        <div>
-          <h3 className="text-lg font-medium text-slate-800 mb-3">
-            2. Upload Corrections
-          </h3>
-          <div className="flex gap-4 items-start">
-            <input
-              type="file"
-              accept=".xlsx, .xls"
-              onChange={handleFileChange}
-              className="block w-full text-sm text-slate-500
-                file:mr-4 file:py-2 file:px-4
-                file:rounded-full file:border-0
-                file:text-sm file:font-semibold
-                file:bg-orange-50 file:text-orange-700
-                hover:file:bg-orange-100
-              "
-            />
-            <button
-              onClick={handleUpload}
-              disabled={!file || uploading}
-              className="px-6 py-2 bg-orange-600 text-white rounded-lg font-medium hover:bg-orange-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-            >
-              {uploading ? "Uploading..." : "Update Leaderboard"}
-            </button>
+        {message && (
+          <div
+            className={`mt-4 rounded-xl px-4 py-3 text-sm ${
+              message.type === "success"
+                ? "bg-good/10 text-good"
+                : "bg-red-500/10 text-red-500"
+            }`}
+          >
+            {message.text}
           </div>
-          {message && (
-            <div
-              className={`mt-4 p-3 rounded-lg text-sm ${message.type === "success" ? "bg-green-50 text-green-700" : "bg-red-50 text-red-700"}`}
-            >
-              {message.text}
-            </div>
-          )}
-        </div>
+        )}
       </div>
     </div>
   );

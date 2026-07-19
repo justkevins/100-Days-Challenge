@@ -29,18 +29,106 @@ import {
   getSyncMeta,
   saveSyncMeta,
 } from "./services/dataManager";
+import {
+  saveStravaTokens,
+  deleteStravaTokens,
+  getValidAccessToken,
+  NoStravaTokensError,
+} from "./services/stravaTokens";
+import {
+  fetchAthleteActivities,
+  fetchAthleteProfile,
+  StravaAuthError,
+} from "./services/stravaServer";
+import { processUserActivities } from "./services/processor";
+import {
+  setAthleteSession,
+  clearAthleteSession,
+  getAthleteSession,
+  requireAthlete,
+  type AuthedRequest,
+} from "./services/session";
 import { SYNC_COOLDOWN_MS } from "./constants";
 
 const upload = multer({ storage: multer.memoryStorage() });
 
+// Fail fast at startup if required secrets are missing/malformed, instead of
+// crashing obscurely at request time (e.g. jwt.sign on undefined).
+function validateEnv() {
+  const required = [
+    "STRAVA_CLIENT_ID",
+    "STRAVA_CLIENT_SECRET",
+    "STRAVA_REDIRECT_URI",
+    "JWT_SECRET",
+    "ADMIN_PASSWORD_HASH",
+    "TOKEN_ENCRYPTION_KEY",
+  ];
+  const missing = required.filter((k) => !process.env[k]);
+  if (missing.length) {
+    console.error(
+      `FATAL: missing required env vars: ${missing.join(", ")} (checked ${envFile}). See .env.example.`,
+    );
+    process.exit(1);
+  }
+
+  const key = Buffer.from(process.env.TOKEN_ENCRYPTION_KEY!.trim(), "hex");
+  if (key.length !== 32) {
+    console.error(
+      "FATAL: TOKEN_ENCRYPTION_KEY must be 64 hex chars (32 bytes). " +
+        'Generate: node -e "console.log(require(\'crypto\').randomBytes(32).toString(\'hex\'))"',
+    );
+    process.exit(1);
+  }
+}
+
+// Simple in-memory rate limiter for admin login (brute-force defense).
+// Per-IP: max failed attempts per rolling window; a success clears the count.
+const LOGIN_MAX_ATTEMPTS = 5;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const loginAttempts = new Map<string, { count: number; firstAt: number }>();
+
+const loginRateState = (ip: string) => {
+  const rec = loginAttempts.get(ip);
+  if (!rec) return { limited: false, retryAfterMs: 0 };
+  if (Date.now() - rec.firstAt > LOGIN_WINDOW_MS) {
+    loginAttempts.delete(ip);
+    return { limited: false, retryAfterMs: 0 };
+  }
+  const limited = rec.count >= LOGIN_MAX_ATTEMPTS;
+  return { limited, retryAfterMs: rec.firstAt + LOGIN_WINDOW_MS - Date.now() };
+};
+
+const recordLoginFailure = (ip: string) => {
+  const rec = loginAttempts.get(ip);
+  if (!rec || Date.now() - rec.firstAt > LOGIN_WINDOW_MS) {
+    loginAttempts.set(ip, { count: 1, firstAt: Date.now() });
+  } else {
+    rec.count++;
+  }
+};
+
+const clearLoginAttempts = (ip: string) => loginAttempts.delete(ip);
+
+// Allowed browser origins for CORS. Comma-separated ALLOWED_ORIGINS in prod/qa;
+// dev falls back to localhost. Replaces the old reflect-any `origin: true`.
+function corsOrigins(): string[] {
+  const fromEnv = (process.env.ALLOWED_ORIGINS || "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+  if (fromEnv.length) return fromEnv;
+  return [`http://localhost:${3000}`, "http://127.0.0.1:3000"];
+}
+
 async function startServer() {
+  validateEnv();
   const app = express();
   const PORT = 3000;
-  console.log("CLIENT ID:", process.env.STRAVA_CLIENT_ID);
-  console.log("SECRET EXISTS:", !!process.env.STRAVA_CLIENT_SECRET);
+  const allowedOrigins = corsOrigins();
+  console.log("Allowed origins:", allowedOrigins.join(", "));
   app.use(
     cors({
-      origin: true,
+      origin: allowedOrigins,
       credentials: true,
     }),
   );
@@ -82,13 +170,14 @@ async function startServer() {
     }
   };
 
-  app.post("/api/sync", (req, res) => {
-    const userStats = req.body;
-    if (!userStats || !userStats.userId) {
-      return res.status(400).json({ error: "Invalid data" });
-    }
+  const COOLDOWN_REASON =
+    "You can sync once every 15 minutes to avoid duplicate updates and unnecessary Strava API requests.";
 
-    const userId = String(userStats.userId);
+  // Authenticated, server-computed sync. The athlete is identified by the
+  // session cookie (never the request body); the server fetches from Strava
+  // itself and derives the stats, so the leaderboard can't be forged.
+  app.post("/api/sync", requireAthlete, async (req: AuthedRequest, res) => {
+    const userId = req.athleteId!;
     const syncMeta = getSyncMeta();
     const now = Date.now();
     const lastSyncedAt = syncMeta[userId];
@@ -100,8 +189,7 @@ async function startServer() {
       if (!Number.isNaN(lastSyncTime) && now < nextAllowedAt) {
         return res.status(429).json({
           error: "Sync cooldown active",
-          reason:
-            "You can sync once every 15 minutes to avoid duplicate updates and unnecessary Strava API requests.",
+          reason: COOLDOWN_REASON,
           lastSyncedAt,
           nextAllowedAt: new Date(nextAllowedAt).toISOString(),
           retryAfterMs: nextAllowedAt - now,
@@ -109,29 +197,49 @@ async function startServer() {
       }
     }
 
-    const currentData = getLeaderboardData();
-    const index = currentData.findIndex((u) => u.userId === userId);
+    try {
+      const accessToken = await getValidAccessToken(userId);
+      const [profile, activities] = await Promise.all([
+        fetchAthleteProfile(accessToken),
+        fetchAthleteActivities(accessToken),
+      ]);
 
-    if (index >= 0) {
-      // Update existing user
-      currentData[index] = { ...currentData[index], ...userStats };
-    } else {
-      // Add new user
-      currentData.push(userStats);
+      // Server derives the numbers — client-submitted stats are ignored.
+      const userStats = processUserActivities(
+        userId,
+        profile.name,
+        profile.avatarUrl,
+        activities,
+      );
+
+      saveLeaderboardData([userStats]);
+      const syncedAt = new Date(now).toISOString();
+      syncMeta[userId] = syncedAt;
+      saveSyncMeta(syncMeta);
+
+      return res.json({
+        success: true,
+        syncedAt,
+        nextAllowedAt: new Date(now + SYNC_COOLDOWN_MS).toISOString(),
+        reason: COOLDOWN_REASON,
+        stats: userStats,
+      });
+    } catch (err: any) {
+      // Token missing / refresh rejected / Strava 401 → the connection is dead;
+      // clear the session so the client prompts a reconnect.
+      if (
+        err instanceof NoStravaTokensError ||
+        err instanceof StravaAuthError ||
+        err?.stravaRefreshFailed
+      ) {
+        clearAthleteSession(res);
+        return res
+          .status(401)
+          .json({ error: "Strava connection expired", reconnect: true });
+      }
+      console.error("Sync failed:", err);
+      return res.status(502).json({ error: "Failed to sync from Strava" });
     }
-
-    saveLeaderboardData(currentData);
-    const syncedAt = new Date(now).toISOString();
-    syncMeta[userId] = syncedAt;
-    saveSyncMeta(syncMeta);
-
-    res.json({
-      success: true,
-      syncedAt,
-      nextAllowedAt: new Date(now + SYNC_COOLDOWN_MS).toISOString(),
-      reason:
-        "You can sync once every 15 minutes to avoid duplicate updates and unnecessary Strava API requests.",
-    });
   });
 
   app.get("/api/sync-status/:userId", (req, res) => {
@@ -171,6 +279,15 @@ async function startServer() {
   });
 
   app.post("/api/admin/login", async (req, res) => {
+    const ip = req.ip || req.socket.remoteAddress || "unknown";
+    const { limited, retryAfterMs } = loginRateState(ip);
+    if (limited) {
+      return res.status(429).json({
+        error: "Too many login attempts. Try again later.",
+        retryAfterMs,
+      });
+    }
+
     const { password, athleteId } = req.body;
 
     if (!password || !athleteId) {
@@ -182,6 +299,7 @@ async function startServer() {
       process.env.ADMIN_ATHLETES?.split(",").map((id) => id.trim()) || [];
 
     if (!allowedAdmins.includes(String(athleteId))) {
+      recordLoginFailure(ip);
       return res.status(403).json({ error: "Not an admin user" });
     }
 
@@ -192,8 +310,11 @@ async function startServer() {
     );
 
     if (!valid) {
+      recordLoginFailure(ip);
       return res.status(401).json({ error: "Invalid password" });
     }
+
+    clearLoginAttempts(ip);
 
     // ✅ Create admin session
     const token = jwt.sign(
@@ -245,11 +366,56 @@ async function startServer() {
         return res.status(400).json(data);
       }
 
-      res.json(data);
+      // Persist tokens server-side (encrypted) and open an athlete session.
+      // The tokens are the server's now and never go to the browser — the
+      // client only needs the public athlete profile for UI.
+      const athleteId = data.athlete?.id ? String(data.athlete.id) : null;
+      if (!athleteId) {
+        return res.status(400).json({ error: "Strava returned no athlete" });
+      }
+
+      try {
+        saveStravaTokens(athleteId, {
+          accessToken: data.access_token,
+          refreshToken: data.refresh_token,
+          expiresAt: data.expires_at,
+          scope: data.scope ?? null,
+        });
+        setAthleteSession(res, athleteId);
+      } catch (e) {
+        console.error("Failed to persist Strava session:", e);
+        return res.status(500).json({ error: "Failed to establish session" });
+      }
+
+      res.json({ athlete: data.athlete });
     } catch (err) {
       console.error("Exchange failed:", err);
       res.status(500).json({ error: "Token exchange failed" });
     }
+  });
+
+  // Who is the current athlete? Lets the client verify login against the
+  // httpOnly session cookie instead of trusting localStorage.
+  app.get("/api/session", (req, res) => {
+    const session = getAthleteSession(req);
+    if (!session) {
+      return res.status(401).json({ authenticated: false });
+    }
+    res.json({ authenticated: true, athleteId: session.athleteId });
+  });
+
+  // Clear the session cookie and revoke our stored tokens for this athlete.
+  app.post("/api/auth/logout", (req, res) => {
+    const session = getAthleteSession(req);
+    clearAthleteSession(res);
+    if (session) {
+      try {
+        deleteStravaTokens(session.athleteId);
+      } catch (e) {
+        console.error("Failed to delete tokens on logout:", e);
+      }
+    }
+    res.json({ success: true });
   });
 
   app.post(

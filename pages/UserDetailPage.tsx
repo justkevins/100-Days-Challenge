@@ -1,38 +1,48 @@
 import React, { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
-import { processUserActivities } from "../services/processor";
 import { StatCard } from "../components/StatCard";
+import { AnimatedCounter } from "../components/AnimatedCounter";
 import { ActivityCalendar } from "../components/ActivityCalendar";
-import { formatDistance } from "../utils/dateUtils";
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  Cell,
-} from "recharts";
-import { getLoggedInUser, logout } from "../services/stravaAuth";
-import { fetchAthleteActivities } from "../services/stravaApi";
+import { DailyDistanceChart } from "../components/DailyDistanceChart";
+import { ShareCard } from "../components/ShareCard";
+import { Skeleton } from "../components/Skeleton";
+import { CHALLENGE_START_DATE, CHALLENGE_DURATION_DAYS } from "../constants";
 import { UserStats } from "../types";
+
+const dayDisplayForDetail = (): string => {
+  const start = new Date(CHALLENGE_START_DATE);
+  const today = new Date();
+  const startUtc = Date.UTC(start.getFullYear(), start.getMonth(), start.getDate());
+  const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  const diffDays = Math.floor((todayUtc - startUtc) / (1000 * 60 * 60 * 24));
+  const dayNumber = diffDays + 1;
+  if (diffDays < 0) return "Starts soon";
+  if (dayNumber > CHALLENGE_DURATION_DAYS) return "Challenge complete";
+  return `Day ${dayNumber} of ${CHALLENGE_DURATION_DAYS}`;
+};
 
 export const UserDetailPage: React.FC = () => {
   const { userId } = useParams<{ userId: string }>();
   const [stats, setStats] = useState<UserStats | null>(null);
+  const [rank, setRank] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const loadUserStats = async () => {
       if (!userId) return;
-
       try {
         const response = await fetch("/api/leaderboard");
         if (response.ok) {
           const allStats: UserStats[] = await response.json();
-          const user = allStats.find((u) => u.userId === userId);
-          if (user) {
-            setStats(user);
+          const ranked = [...allStats].sort((a, b) => {
+            if (b.completedDays !== a.completedDays)
+              return b.completedDays - a.completedDays;
+            return b.totalDistance - a.totalDistance;
+          });
+          const idx = ranked.findIndex((u) => u.userId === userId);
+          if (idx >= 0) {
+            setStats(ranked[idx]);
+            setRank(idx + 1);
           } else {
             console.error("User not found");
           }
@@ -43,130 +53,134 @@ export const UserDetailPage: React.FC = () => {
         setLoading(false);
       }
     };
-
     loadUserStats();
   }, [userId]);
 
-  if (loading)
+  if (loading) {
     return (
-      <div className="p-10 text-center text-slate-500">
-        Loading Athlete Stats...
+      <div className="space-y-8">
+        <Skeleton className="h-24 w-64 rounded-2xl" />
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-32 rounded-2xl" />
+          ))}
+        </div>
+        <Skeleton className="h-72 rounded-2xl" />
       </div>
     );
-  if (!stats)
+  }
+
+  if (!stats) {
     return (
-      <div className="text-center py-20 text-slate-500">User not found</div>
+      <div className="py-20 text-center">
+        <div className="text-4xl">🤔</div>
+        <p className="mt-3 text-ink-secondary">User not found.</p>
+        <Link to="/" className="mt-4 inline-block font-semibold text-brand-500">
+          ← Back to leaderboard
+        </Link>
+      </div>
     );
-
-  // Prepare chart data
-  const chartData = Object.values(stats.dailyRecords || {})
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .map((record) => {
-      const [y, m, d] = record.date.split("-").map(Number);
-      const dateLabel = `${String(m).padStart(2, "0")}/${String(d).padStart(2, "0")}`;
-
-      return {
-        date: dateLabel,
-        distance: parseFloat((record.totalDistance / 1000).toFixed(2)),
-        completed: record.isCompleted,
-      };
-    });
+  }
 
   return (
-    <div className="space-y-8 animate-fade-in">
+    <div className="animate-fade-in space-y-6 sm:space-y-8">
       <Link
         to="/"
-        className="inline-flex items-center text-sm text-slate-500 hover:text-slate-900"
+        className="inline-flex items-center gap-1 text-sm font-medium text-ink-secondary transition-colors hover:text-brand-500"
       >
-        ← Back to Leaderboard
+        ← Back to leaderboard
       </Link>
 
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-        <div className="flex items-center gap-6">
+      {/* Header */}
+      <div className="flex items-center gap-4 sm:gap-5">
+        <div className="relative shrink-0">
           <img
             src={stats.avatarUrl}
             alt={stats.name}
             onError={(e) => {
-              e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(stats.name)}&background=f97316&color=fff`;
+              e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(
+                stats.name,
+              )}&background=fc4c02&color=fff`;
             }}
-            className="w-20 h-20 rounded-full border-4 border-white shadow-md"
+            className="h-16 w-16 rounded-full object-cover ring-4 ring-hairline sm:h-20 sm:w-20"
           />
-          <div>
-            <h1 className="text-3xl font-bold text-slate-900">{stats.name}</h1>
-            <p className="text-slate-500">
-              Participant Status:{" "}
-              {stats.currentStreak > 0 ? "Active 🔥" : "Resting"}
-            </p>
+          {rank != null && rank <= 3 && (
+            <span className="absolute -bottom-1 -right-1 text-2xl">
+              {rank === 1 ? "🥇" : rank === 2 ? "🥈" : "🥉"}
+            </span>
+          )}
+        </div>
+        <div className="min-w-0">
+          <h1 className="truncate text-2xl font-black tracking-tight text-ink sm:text-3xl">
+            {stats.name}
+          </h1>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+            {rank != null && (
+              <span className="rounded-full bg-inset px-2.5 py-0.5 font-semibold text-ink-secondary">
+                Rank #{rank}
+              </span>
+            )}
+            <span
+              className={`rounded-full px-2.5 py-0.5 font-semibold ${
+                stats.currentStreak > 0
+                  ? "bg-brand-500/10 text-brand-500"
+                  : "bg-inset text-ink-muted"
+              }`}
+            >
+              {stats.currentStreak > 0
+                ? `Active · ${stats.currentStreak}🔥`
+                : "Resting"}
+            </span>
           </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      {/* Stat tiles */}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4">
         <StatCard
-          label="Total Distance"
-          value={formatDistance(stats.totalDistance)}
-          subValue="Kilometers"
+          tone="brand"
+          label="Days completed"
+          value={<AnimatedCounter value={stats.completedDays} />}
+          subValue={`of ${CHALLENGE_DURATION_DAYS} days`}
         />
         <StatCard
-          label="Days Completed"
-          value={stats.completedDays}
-          subValue="Consistency"
+          label="Total distance"
+          value={
+            <AnimatedCounter value={stats.totalDistance / 1000} decimals={1} suffix=" km" />
+          }
+          subValue="Run · walk · hike"
         />
         <StatCard
-          label="Current Streak"
-          value={stats.currentStreak}
-          subValue="Consecutive Days"
+          label="Current streak"
+          value={<AnimatedCounter value={stats.currentStreak} />}
+          subValue={`Longest: ${stats.longestStreak} days`}
         />
         <StatCard
+          tone="good"
           label="Consistency"
-          value={`${stats.completionRate.toFixed(0)}%`}
-          subValue="Completion Rate"
+          value={<AnimatedCounter value={Math.round(stats.completionRate)} suffix="%" />}
+          subValue="Completion rate"
         />
       </div>
 
-      <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-        <h3 className="text-lg font-bold text-slate-900 mb-6">
-          Daily Progress
-        </h3>
-        <div className="h-64 w-full min-w-0">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={chartData}>
-              <XAxis
-                dataKey="date"
-                fontSize={12}
-                tickLine={false}
-                axisLine={false}
-              />
-              <YAxis hide />
-              <Tooltip
-                cursor={{ fill: "#f1f5f9" }}
-                contentStyle={{
-                  borderRadius: "8px",
-                  border: "none",
-                  boxShadow: "0 4px 6px -1px rgb(0 0 0 / 0.1)",
-                }}
-              />
-              <Bar dataKey="distance" radius={[4, 4, 0, 0]}>
-                {chartData.map((entry, index) => (
-                  <Cell
-                    key={`cell-${index}`}
-                    fill={entry.completed ? "#22c55e" : "#cbd5e1"}
-                  />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-        <p className="text-center text-xs text-slate-400 mt-2">
-          Bars are green when daily target (1km) is met.
-        </p>
+      {/* Daily distance */}
+      <div className="rounded-2xl border border-hairline bg-card p-4 sm:p-6">
+        <DailyDistanceChart dailyRecords={stats.dailyRecords} />
       </div>
 
-      <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-        <h3 className="text-lg font-bold text-slate-900 mb-6">
-          Consistency Heatmap
-        </h3>
+      {/* Heatmap */}
+      <div className="rounded-2xl border border-hairline bg-card p-4 sm:p-6">
+        <h3 className="mb-5 text-lg font-bold text-ink">Consistency heatmap</h3>
         <ActivityCalendar dailyRecords={stats.dailyRecords} />
+      </div>
+
+      {/* Share card */}
+      <div className="rounded-2xl border border-hairline bg-card p-4 sm:p-6">
+        <h3 className="mb-1 text-lg font-bold text-ink">Share your progress</h3>
+        <p className="mb-5 text-sm text-ink-secondary">
+          Download a card to post on your socials.
+        </p>
+        <ShareCard stats={stats} rank={rank} dayDisplay={dayDisplayForDetail()} />
       </div>
     </div>
   );

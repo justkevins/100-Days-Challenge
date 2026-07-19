@@ -5,6 +5,7 @@ import fs from 'fs';
 import * as XLSX from 'xlsx';
 import { UserStats, DailyRecord } from '../types';
 import { CHALLENGE_START_DATE, CHALLENGE_DURATION_DAYS } from '../constants';
+import { computeStats } from './stats';
 
 // ── DB Setup ──────────────────────────────────────────────────────────────────
 
@@ -40,6 +41,19 @@ db.exec(`
     last_sync   TEXT,
     FOREIGN KEY (user_id) REFERENCES users(user_id)
   );
+
+  -- Server-owned Strava OAuth tokens. access_token/refresh_token are stored
+  -- ENCRYPTED (AES-256-GCM, see services/crypto.ts) — this layer only persists
+  -- the opaque ciphertext strings it's handed. No FK to users: a token row is
+  -- created at login, before the user has any leaderboard/sync rows.
+  CREATE TABLE IF NOT EXISTS strava_tokens (
+    athlete_id    TEXT PRIMARY KEY,
+    access_token  TEXT NOT NULL,
+    refresh_token TEXT NOT NULL,
+    expires_at    INTEGER NOT NULL,
+    scope         TEXT,
+    updated_at    INTEGER DEFAULT (unixepoch())
+  );
 `);
 
 // ── Prepared Statements ───────────────────────────────────────────────────────
@@ -68,6 +82,25 @@ const stmtUpsertSyncMeta = db.prepare(`
   ON CONFLICT(user_id) DO UPDATE SET last_sync = excluded.last_sync
 `);
 
+const stmtUpsertTokens = db.prepare(`
+  INSERT INTO strava_tokens (athlete_id, access_token, refresh_token, expires_at, scope, updated_at)
+  VALUES (@athleteId, @accessToken, @refreshToken, @expiresAt, @scope, unixepoch())
+  ON CONFLICT(athlete_id) DO UPDATE SET
+    access_token  = excluded.access_token,
+    refresh_token = excluded.refresh_token,
+    expires_at    = excluded.expires_at,
+    scope         = excluded.scope,
+    updated_at    = unixepoch()
+`);
+
+const stmtGetTokens = db.prepare(
+  `SELECT * FROM strava_tokens WHERE athlete_id = ?`,
+);
+
+const stmtDeleteTokens = db.prepare(
+  `DELETE FROM strava_tokens WHERE athlete_id = ?`,
+);
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 // Converts flat DB rows back into the UserStats shape your React app expects
@@ -86,43 +119,14 @@ const rowsToUserStats = (users: any[], records: any[]): UserStats[] => {
 
   return users.map(u => {
     const dailyRecords = recordMap[u.user_id] || {};
-    const days = Object.values(dailyRecords);
-    const sortedDates = Object.keys(dailyRecords).sort();
-
-    const completedDays = days.filter(d => d.isCompleted).length;
-    const missedDays = days.filter(d => !d.isCompleted).length;
-    const totalDistance = days.reduce((sum, d) => sum + d.totalDistance, 0);
-
-    // Longest streak
-    let longestStreak = 0, tempStreak = 0;
-    sortedDates.forEach(date => {
-      if (dailyRecords[date].isCompleted) {
-        tempStreak++;
-        longestStreak = Math.max(longestStreak, tempStreak);
-      } else {
-        tempStreak = 0;
-      }
-    });
-
-    // Current streak (backwards from today)
-    let currentStreak = 0;
-    const todayStr = new Date().toISOString().split('T')[0];
-    const pastDates = sortedDates.filter(d => d <= todayStr).reverse();
-    for (const date of pastDates) {
-      if (dailyRecords[date].isCompleted) currentStreak++;
-      else break;
-    }
+    // Shared calculator — same streak/completion math as the activity path.
+    const stats = computeStats(dailyRecords);
 
     return {
       userId: u.user_id,
       name: u.name,
       avatarUrl: u.avatar_url,
-      totalDistance,
-      completedDays,
-      missedDays,
-      currentStreak,
-      longestStreak,
-      completionRate: sortedDates.length > 0 ? (completedDays / sortedDates.length) * 100 : 0,
+      ...stats,
       dailyRecords,
     };
   });
@@ -171,6 +175,38 @@ export const saveSyncMeta = (data: SyncMetaRecord) => {
     }
   });
   upsertMany(Object.entries(data));
+};
+
+// ── Strava token storage ──────────────────────────────────────────────────────
+// Raw persistence only: access_token/refresh_token come in already-encrypted
+// (see services/stravaTokens.ts). This layer never sees plaintext secrets.
+
+export interface StravaTokenRow {
+  athlete_id: string;
+  access_token: string;
+  refresh_token: string;
+  expires_at: number;
+  scope: string | null;
+  updated_at: number;
+}
+
+export const upsertStravaTokenRow = (row: {
+  athleteId: string;
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: number;
+  scope: string | null;
+}) => {
+  stmtUpsertTokens.run(row);
+};
+
+export const getStravaTokenRow = (
+  athleteId: string,
+): StravaTokenRow | undefined =>
+  stmtGetTokens.get(athleteId) as StravaTokenRow | undefined;
+
+export const deleteStravaTokenRow = (athleteId: string) => {
+  stmtDeleteTokens.run(athleteId);
 };
 
 // ── Excel import/export (unchanged logic, just wired to SQLite now) ───────────

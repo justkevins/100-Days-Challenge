@@ -1,9 +1,9 @@
 import { STRAVA_CLIENT_ID } from "../constants";
-import { StravaTokenResponse } from "../types";
 
-const STORAGE_KEY_TOKEN = "strava_access_token";
-const STORAGE_KEY_REFRESH = "strava_refresh_token";
-const STORAGE_KEY_EXPIRES = "strava_expires_at";
+// The browser no longer holds Strava tokens — those live server-side (encrypted)
+// and are used via the httpOnly session cookie set at token exchange. We keep
+// only the athlete's PUBLIC profile in localStorage, purely for rendering the
+// nav/hero before the first server round-trip.
 const STORAGE_KEY_USER = "strava_user_profile";
 
 export const initiateStravaAuth = () => {
@@ -24,11 +24,13 @@ export const initiateStravaAuth = () => {
 };
 
 export const handleAuthCallback = async (code: string) => {
+  // credentials:"include" so the session cookie the server sets is stored.
   const response = await fetch("/api/auth/exchange", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
     },
+    credentials: "include",
     body: JSON.stringify({ code }),
   });
 
@@ -38,9 +40,7 @@ export const handleAuthCallback = async (code: string) => {
 
   const data = await response.json();
 
-  localStorage.setItem(STORAGE_KEY_TOKEN, data.access_token);
-  localStorage.setItem(STORAGE_KEY_REFRESH, data.refresh_token);
-  localStorage.setItem(STORAGE_KEY_EXPIRES, data.expires_at.toString());
+  // Server returns only the public athlete profile now — no tokens.
   localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(data.athlete));
 
   return data.athlete;
@@ -52,13 +52,18 @@ export const getLoggedInUser = () => {
 };
 
 export const isLoggedIn = () => {
-  return !!localStorage.getItem(STORAGE_KEY_TOKEN);
+  return !!localStorage.getItem(STORAGE_KEY_USER);
 };
 
-export const logout = () => {
-  localStorage.removeItem(STORAGE_KEY_TOKEN);
-  localStorage.removeItem(STORAGE_KEY_REFRESH);
-  localStorage.removeItem(STORAGE_KEY_EXPIRES);
+export const logout = async () => {
+  try {
+    await fetch("/api/auth/logout", {
+      method: "POST",
+      credentials: "include",
+    });
+  } catch {
+    // Best effort — clear the client either way.
+  }
   localStorage.removeItem(STORAGE_KEY_USER);
   window.location.reload();
 };
