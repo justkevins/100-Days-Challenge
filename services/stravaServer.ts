@@ -89,6 +89,7 @@ export const fetchAthleteActivities = async (
         name: item.name,
         distance: item.distance, // already meters
         type: mapType(item.type),
+        start_date: item.start_date, // UTC — anchors the IST day
         start_date_local: item.start_date_local,
         moving_time: item.moving_time,
       });

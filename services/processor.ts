@@ -1,7 +1,28 @@
 import { StravaActivity, DailyRecord, UserStats } from '../types';
-import { getLocalDateString, generateChallengeDates } from '../utils/dateUtils';
+import { getLocalDateString, generateChallengeDates, getIstDateString } from '../utils/dateUtils';
 import { CHALLENGE_START_DATE, CHALLENGE_DURATION_DAYS, MIN_DISTANCE_METERS, ALLOWED_TYPES } from '../constants';
 import { computeStats } from './stats';
+
+// Bucket Strava activities into per-IST-day distance + activity list. The day is
+// anchored to IST via each activity's UTC start_date, so a run abroad lands on
+// the same clock as everyone else. Used by the server-side sync (Step C).
+export interface DayBucket {
+  distance: number;
+  activities: StravaActivity[];
+}
+export const bucketByIstDay = (
+  activities: StravaActivity[],
+): Record<string, DayBucket> => {
+  const map: Record<string, DayBucket> = {};
+  for (const act of activities) {
+    if (!ALLOWED_TYPES.includes(act.type)) continue;
+    const date = getIstDateString(act.start_date);
+    if (!map[date]) map[date] = { distance: 0, activities: [] };
+    map[date].distance += act.distance;
+    map[date].activities.push(act);
+  }
+  return map;
+};
 
 // Normalize raw Strava activities into per-day DailyRecords, then derive the
 // UserStats summary. Day bucketing and the 1km rule live here; the streak /

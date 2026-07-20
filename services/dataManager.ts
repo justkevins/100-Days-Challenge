@@ -4,7 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import * as XLSX from 'xlsx';
 import { UserStats, DailyRecord } from '../types';
-import { CHALLENGE_START_DATE, CHALLENGE_DURATION_DAYS } from '../constants';
+import { CHALLENGE_START_DATE, CHALLENGE_DURATION_DAYS, MAX_SICK_PASSES } from '../constants';
 import { computeStats } from './stats';
 
 // ── DB Setup ──────────────────────────────────────────────────────────────────
@@ -54,7 +54,39 @@ db.exec(`
     scope         TEXT,
     updated_at    INTEGER DEFAULT (unixepoch())
   );
+
+  -- Admin-editable runtime config (challenge dates). Key/value; unset keys fall
+  -- back to constants.ts defaults (see services/config.ts).
+  CREATE TABLE IF NOT EXISTS app_config (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
 `);
+
+// ── Migration: sick-pass columns on daily_records (additive, idempotent) ──────
+// SQLite has no "ADD COLUMN IF NOT EXISTS", so guard on PRAGMA table_info.
+//   status        'open' | 'completed' | 'sick' | 'missed' (settlement engine)
+//   settled       1 once frozen at its cutoff — later syncs must not overwrite
+//   admin_override 1 when an admin locked the status (settlement skips it)
+{
+  const cols = (
+    db.prepare("PRAGMA table_info(daily_records)").all() as any[]
+  ).map((c) => c.name);
+  const addCol = (name: string, ddl: string) => {
+    if (!cols.includes(name)) {
+      db.exec(`ALTER TABLE daily_records ADD COLUMN ${ddl}`);
+    }
+  };
+  addCol("status", "status TEXT DEFAULT 'open'");
+  addCol("settled", "settled INTEGER DEFAULT 0");
+  addCol("admin_override", "admin_override INTEGER DEFAULT 0");
+
+  // Seed status for pre-existing rows so data isn't wrong before the settlement
+  // engine (Step B) runs. Only flips completed rows; safe to re-run.
+  db.exec(
+    "UPDATE daily_records SET status = 'completed' WHERE is_completed = 1 AND status = 'open'",
+  );
+}
 
 // ── Prepared Statements ───────────────────────────────────────────────────────
 
@@ -114,6 +146,7 @@ const rowsToUserStats = (users: any[], records: any[]): UserStats[] => {
       totalDistance: r.distance,
       isCompleted: r.is_completed === 1,
       activities: JSON.parse(r.activities || '[]'),
+      status: r.status ?? undefined,
     };
   });
 
@@ -209,6 +242,130 @@ export const deleteStravaTokenRow = (athleteId: string) => {
   stmtDeleteTokens.run(athleteId);
 };
 
+// ── App config (key/value) ────────────────────────────────────────────────────
+
+const stmtGetAllConfig = db.prepare("SELECT key, value FROM app_config");
+const stmtSetConfig = db.prepare(`
+  INSERT INTO app_config (key, value) VALUES (@key, @value)
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value
+`);
+
+export const getAllConfigRows = (): Record<string, string> => {
+  const rows = stmtGetAllConfig.all() as { key: string; value: string }[];
+  return Object.fromEntries(rows.map((r) => [r.key, r.value]));
+};
+
+export const setConfigRow = (key: string, value: string) => {
+  stmtSetConfig.run({ key, value });
+};
+
+// ── Day-row ops for the settlement engine (services/settlementStore.ts) ───────
+
+const stmtListUserIds = db.prepare("SELECT user_id FROM users");
+const stmtUserDayRows = db.prepare(
+  "SELECT date, distance, is_completed, status, settled, admin_override FROM daily_records WHERE user_id = ?",
+);
+const stmtUserRow = db.prepare("SELECT * FROM users WHERE user_id = ?");
+const stmtUserRecords = db.prepare(
+  "SELECT * FROM daily_records WHERE user_id = ?",
+);
+
+// Updates distance only; never touches status/settled (caller gates writable days).
+const stmtUpsertDayDistance = db.prepare(`
+  INSERT INTO daily_records (user_id, date, distance, is_completed, activities, status, settled, admin_override)
+  VALUES (@userId, @date, @distance, @isCompleted, @activities, 'open', 0, 0)
+  ON CONFLICT(user_id, date) DO UPDATE SET
+    distance     = excluded.distance,
+    is_completed = excluded.is_completed,
+    activities   = excluded.activities
+`);
+
+// Writes the settled outcome; leaves distance/activities as they are on conflict.
+const stmtUpsertDaySettlement = db.prepare(`
+  INSERT INTO daily_records (user_id, date, distance, is_completed, activities, status, settled, admin_override)
+  VALUES (@userId, @date, 0, @isCompleted, '[]', @status, @settled, 0)
+  ON CONFLICT(user_id, date) DO UPDATE SET
+    status       = excluded.status,
+    settled      = excluded.settled,
+    is_completed = excluded.is_completed
+`);
+
+export interface DayRow {
+  date: string;
+  distance: number;
+  is_completed: number;
+  status: string | null;
+  settled: number;
+  admin_override: number;
+}
+
+export const listUserIds = (): string[] =>
+  (stmtListUserIds.all() as { user_id: string }[]).map((r) => r.user_id);
+
+export const getUserDayRows = (userId: string): DayRow[] =>
+  stmtUserDayRows.all(userId) as DayRow[];
+
+export const upsertUser = (u: {
+  userId: string;
+  name: string;
+  avatarUrl: string;
+}) => {
+  stmtUpsertUser.run({ userId: u.userId, name: u.name, avatarUrl: u.avatarUrl ?? "" });
+};
+
+export const upsertDayDistance = (d: {
+  userId: string;
+  date: string;
+  distance: number;
+  isCompleted: number;
+  activities: string;
+}) => stmtUpsertDayDistance.run(d);
+
+export const upsertDaySettlement = (d: {
+  userId: string;
+  date: string;
+  status: string;
+  settled: number;
+  isCompleted: number;
+}) => stmtUpsertDaySettlement.run(d);
+
+// Admin day override: force a day's status and lock it from settlement.
+const stmtSetOverride = db.prepare(`
+  INSERT INTO daily_records (user_id, date, distance, is_completed, activities, status, settled, admin_override)
+  VALUES (@userId, @date, 0, @isCompleted, '[]', @status, 1, 1)
+  ON CONFLICT(user_id, date) DO UPDATE SET
+    status         = excluded.status,
+    is_completed   = excluded.is_completed,
+    settled        = 1,
+    admin_override = 1
+`);
+const stmtClearOverride = db.prepare(
+  "UPDATE daily_records SET admin_override = 0, settled = 0 WHERE user_id = ? AND date = ?",
+);
+
+export const setDayOverride = (o: {
+  userId: string;
+  date: string;
+  status: string;
+}) =>
+  stmtSetOverride.run({
+    userId: o.userId,
+    date: o.date,
+    status: o.status,
+    isCompleted: o.status === "completed" ? 1 : 0,
+  });
+
+// Unlocks a day so the settlement engine re-decides it on the next pass.
+export const clearDayOverride = (userId: string, date: string) =>
+  stmtClearOverride.run(userId, date);
+
+export const getUserStats = (userId: string): UserStats | null => {
+  const users = stmtUserRow.all(userId);
+  if (!users.length) return null;
+  const records = stmtUserRecords.all(userId);
+  return rowsToUserStats(users, records)[0] ?? null;
+};
+
 // ── Excel import/export (unchanged logic, just wired to SQLite now) ───────────
 
 export const parseExcelFile = (buffer: Buffer): UserStats[] => {
@@ -253,6 +410,8 @@ export const parseExcelFile = (buffer: Buffer): UserStats[] => {
       currentStreak: tempStreak,
       longestStreak: maxStreak,
       missedDays: 100 - daysCompleted,
+      sickDays: 0,
+      sickPassesRemaining: MAX_SICK_PASSES,
       completionRate: (daysCompleted / 100) * 100,
       dailyRecords,
     };

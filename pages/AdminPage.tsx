@@ -10,6 +10,16 @@ export const AdminPage: React.FC = () => {
   } | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [password, setPassword] = useState("");
+  const [config, setConfig] = useState({
+    challengeStartDate: "",
+    enforcementStartDate: "",
+  });
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [configMsg, setConfigMsg] = useState<string | null>(null);
+  const [users, setUsers] = useState<{ userId: string; name: string }[]>([]);
+  const [ov, setOv] = useState({ userId: "", date: "", status: "completed" });
+  const [ovMsg, setOvMsg] = useState<string | null>(null);
+  const [ovBusy, setOvBusy] = useState(false);
 
   useEffect(() => {
     const checkAdmin = async () => {
@@ -23,6 +33,67 @@ export const AdminPage: React.FC = () => {
     };
     checkAdmin();
   }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    fetch("/api/admin/config", { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((c) => c && setConfig(c))
+      .catch(() => {});
+    fetch("/api/leaderboard")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((list: { userId: string; name: string }[]) =>
+        setUsers(list.map((u) => ({ userId: u.userId, name: u.name }))),
+      )
+      .catch(() => {});
+  }, [isAuthenticated]);
+
+  const applyOverride = async () => {
+    if (!ov.userId || !ov.date) {
+      setOvMsg("Pick a user and a date.");
+      return;
+    }
+    setOvBusy(true);
+    setOvMsg(null);
+    try {
+      const res = await fetch("/api/admin/day-override", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(ov),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed");
+      setOvMsg(
+        `Done. ${data.name}: ${data.completedDays} done, ${data.sickDays} sick, streak ${data.currentStreak}.`,
+      );
+    } catch (e: any) {
+      setOvMsg(e.message || "Failed");
+    } finally {
+      setOvBusy(false);
+    }
+  };
+
+  const saveConfig = async () => {
+    setSavingConfig(true);
+    setConfigMsg(null);
+    try {
+      const res = await fetch("/api/admin/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(config),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Save failed");
+      setConfig(data);
+      setConfigMsg("Saved.");
+    } catch (e: any) {
+      setConfigMsg(e.message || "Save failed");
+    } finally {
+      setSavingConfig(false);
+    }
+  };
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -140,6 +211,105 @@ export const AdminPage: React.FC = () => {
           <li>Keep the "User ID" column unchanged to update existing users.</li>
           <li>Upload the file back here to update the site.</li>
         </ol>
+      </div>
+
+      <div className="rounded-2xl border border-hairline bg-card p-6">
+        <h3 className="text-sm font-semibold uppercase tracking-wide text-ink-muted">
+          Challenge dates
+        </h3>
+        <p className="mt-1 text-xs text-ink-muted">
+          Set before the challenge goes live. Changing the start date after days
+          have settled will shift the day buckets — treat as a setup-time knob.
+        </p>
+        <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
+          <label className="flex-1 text-sm">
+            <span className="mb-1 block font-medium text-ink-secondary">
+              Challenge start
+            </span>
+            <input
+              type="date"
+              value={config.challengeStartDate}
+              onChange={(e) =>
+                setConfig((c) => ({ ...c, challengeStartDate: e.target.value }))
+              }
+              className="w-full rounded-xl border border-hairline bg-inset px-3.5 py-2.5 text-ink outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30"
+            />
+          </label>
+          <label className="flex-1 text-sm">
+            <span className="mb-1 block font-medium text-ink-secondary">
+              Enforcement start
+            </span>
+            <input
+              type="date"
+              value={config.enforcementStartDate}
+              onChange={(e) =>
+                setConfig((c) => ({
+                  ...c,
+                  enforcementStartDate: e.target.value,
+                }))
+              }
+              className="w-full rounded-xl border border-hairline bg-inset px-3.5 py-2.5 text-ink outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30"
+            />
+          </label>
+          <button
+            onClick={saveConfig}
+            disabled={savingConfig}
+            className="shrink-0 rounded-xl bg-gradient-brand px-6 py-2.5 font-bold text-white transition-all hover:brightness-105 active:scale-[0.98] disabled:opacity-50"
+          >
+            {savingConfig ? "Saving…" : "Save dates"}
+          </button>
+        </div>
+        {configMsg && (
+          <p className="mt-3 text-sm text-ink-secondary">{configMsg}</p>
+        )}
+      </div>
+
+      <div className="rounded-2xl border border-hairline bg-card p-6">
+        <h3 className="text-sm font-semibold uppercase tracking-wide text-ink-muted">
+          Day override
+        </h3>
+        <p className="mt-1 text-xs text-ink-muted">
+          Force a single day's status (e.g. reconcile a pre-launch sick pass from
+          WhatsApp). "Clear" unlocks the day so it settles automatically again.
+        </p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_auto_auto_auto]">
+          <select
+            value={ov.userId}
+            onChange={(e) => setOv((o) => ({ ...o, userId: e.target.value }))}
+            className="rounded-xl border border-hairline bg-inset px-3.5 py-2.5 text-ink outline-none focus:border-brand-500"
+          >
+            <option value="">Select user…</option>
+            {users.map((u) => (
+              <option key={u.userId} value={u.userId}>
+                {u.name}
+              </option>
+            ))}
+          </select>
+          <input
+            type="date"
+            value={ov.date}
+            onChange={(e) => setOv((o) => ({ ...o, date: e.target.value }))}
+            className="rounded-xl border border-hairline bg-inset px-3.5 py-2.5 text-ink outline-none focus:border-brand-500"
+          />
+          <select
+            value={ov.status}
+            onChange={(e) => setOv((o) => ({ ...o, status: e.target.value }))}
+            className="rounded-xl border border-hairline bg-inset px-3.5 py-2.5 text-ink outline-none focus:border-brand-500"
+          >
+            <option value="completed">completed</option>
+            <option value="sick">sick</option>
+            <option value="missed">missed</option>
+            <option value="clear">clear</option>
+          </select>
+          <button
+            onClick={applyOverride}
+            disabled={ovBusy}
+            className="rounded-xl bg-gradient-brand px-5 py-2.5 font-bold text-white transition-all hover:brightness-105 active:scale-[0.98] disabled:opacity-50"
+          >
+            {ovBusy ? "…" : "Apply"}
+          </button>
+        </div>
+        {ovMsg && <p className="mt-3 text-sm text-ink-secondary">{ovMsg}</p>}
       </div>
 
       <div className="rounded-2xl border border-hairline bg-card p-6">

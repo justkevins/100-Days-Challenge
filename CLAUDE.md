@@ -28,6 +28,13 @@ math consolidated into one shared module. Security cleanup (CORS allowlist,
 admin login rate limit, fail-fast env validation, db untracked from git, dead
 OAuth callback removed) landed in the same pass. Details throughout below.
 
+**Sick-pass challenge rules — done (2026-07-19):** the challenge gained new
+rules — 3 sick passes over 100 days, a 06:00-IST daily logging deadline, and no
+backlogs. Days now **settle** to `completed | sick | missed` and frozen history
+is authoritative (leaderboard is no longer a pure Strava mirror). Challenge
+start + enforcement dates are **admin-editable** at runtime. Full detail in
+"Sick-pass settlement" below. See "Remaining / TODO" for go-live steps.
+
 **Branding pass — in progress (2026-07-18):** the logo is now a single component,
 `components/Logo.tsx` (`<LogoMark>` icon + `<Logo>` lockup), used everywhere (nav,
 footer, share card) with a matching inline-SVG favicon in `index.html`. Current
@@ -81,21 +88,49 @@ from "Stride100" to a "Stride + …" name (not finalized) — don't hardcode
   to `development` (`.github/workflows/qa-deploy.yml`).
 
 ## Domain rules (don't silently change these)
-- Challenge window comes from `CHALLENGE_START_DATE` + `CHALLENGE_DURATION_DAYS`
-  in `constants.ts`.
+- Challenge window: `CHALLENGE_DURATION_DAYS` (100) from `constants.ts`; the
+  **start + enforcement dates are admin-editable** at runtime (`app_config` table
+  via `services/config.ts`, edited in `/admin`). Constants are only fallbacks.
 - **The 1km rule**: a day counts as "completed" if the sum of distances for
-  activities of type Run/Walk/Hike (`ALLOWED_TYPES`) on that *local calendar day*
-  is `>= MIN_DISTANCE_METERS` (1000m).
-- **Timezone handling**: never bucket a day by converting Strava's
-  `start_date_local` through a UTC-aware `Date`. The app deliberately takes the
-  raw `YYYY-MM-DD` substring (`utils/dateUtils.ts:getLocalDateString`) so a late
-  night run doesn't get shifted to the wrong day. This is intentional and
-  documented in `README.md` — preserve it in any rewrite.
-- **Streak**: consecutive completed days counting backwards from today; if today
-  isn't done yet, count backwards starting from yesterday instead of zeroing out.
+  activities of type Run/Walk/Hike (`ALLOWED_TYPES`) on that day is
+  `>= MIN_DISTANCE_METERS` (1000m).
+- **IST anchor (changed 2026-07-19)**: the challenge runs on one fixed clock,
+  IST (UTC+5:30, `CHALLENGE_TZ_OFFSET_MIN`). A run's day = the IST date of its
+  UTC `start_date` (`getIstDateString`) — so a run abroad is judged on the same
+  clock as everyone. This *supersedes* the old raw-`start_date_local`-substring
+  rule (still in `getLocalDateString`, now unused by sync). For in-India runs the
+  two are identical; the README's timezone note predates this and is stale.
+- **Sick-pass rules (added 2026-07-19)** — see "Sick-pass settlement" below.
+  Each day settles to `completed | sick | missed` at its 06:00-IST deadline;
+  `MAX_SICK_PASSES` (3) auto-cover misses before a day counts as `missed`.
+- **Streak**: consecutive `completed` **or** `sick` days backwards from today;
+  `missed` breaks it; today still `open` (or ≥1km already logged) = grace.
 - **Sync cooldown**: 15 minutes per user (`SYNC_COOLDOWN_MS`), enforced both
   client-side (optimistic, cached in localStorage) and server-side (authoritative,
   `sync_meta` table).
+
+## Sick-pass settlement (added 2026-07-19)
+The leaderboard is no longer a pure function of Strava — days **settle** to a
+frozen status and stateful history becomes authoritative.
+- **Two zones** split by the admin `enforcementStartDate`. *Backfill* (before):
+  settle purely from Strava truth (≥1km → completed, else missed), no auto-sick
+  — this is the genesis import for the already-running challenge; admin
+  reconciles pre-launch sick passes by hand. *Live* (on/after): at each day's
+  06:00-IST cutoff, ≥1km logged in time → completed; else a pass → sick (budget
+  permitting); else missed.
+- **Two mechanics** (`services/settlement.ts` pure + `services/settlementStore.ts`
+  DB): (1) a sync only writes distances to days that are still writable
+  (backfill, or live pre-cutoff) — frozen days reject late data, enforcing "no
+  backlog"; (2) settlement freezes each day at its cutoff, chronologically,
+  spending the 3-pass budget in date order. Runs lazily — on every sync (that
+  user) and on `/api/leaderboard` (all users, via `settleAllUsers`). No cron.
+- **Per-day columns** on `daily_records`: `status`, `settled`, `admin_override`.
+- **Admin override** (`POST /api/admin/day-override`): force a day's status +
+  lock it from settlement; `status:"clear"` unlocks. Can exceed the 3-cap by
+  design (the exception mechanism).
+- **Gotcha**: a user who first syncs *days after* enforcement starts auto-sicks
+  the gap (they didn't log in time). Set `enforcementStartDate` to when everyone
+  is actually onboarded, and/or fix genuine cases with admin override.
 
 ## Sync architecture (rewritten 2026-07-19 — server-owned)
 The server now owns the whole sync. The browser never touches Strava tokens or
@@ -195,10 +230,15 @@ left alone; the dead second callback impl (`pages/AuthCallback.tsx`) was removed
 - `server.ts` — all Express routes + Vite middleware wiring.
 - `services/dataManager.ts` — SQLite access layer (schema, upserts, `strava_tokens`
   row CRUD, `rowsToUserStats`, Excel import/export).
-- `services/stats.ts` — shared streak/completion/total calculator (`computeStats`),
-  single source of truth for both the activity and DB read paths.
-- `services/processor.ts` — activity → `DailyRecord` bucketing + 1km rule, then
-  delegates stats to `stats.ts`. Now server-side (called from `/api/sync`).
+- `services/stats.ts` — shared streak/completion calculator (`computeStats`),
+  status-based (sick keeps streak); single source of truth for the read path.
+- `services/processor.ts` — `bucketByIstDay` (activities → per-IST-day distance).
+- `services/settlement.ts` — **pure** settlement engine (`settleDays`): decides
+  each day's frozen status + spends the sick-pass budget.
+- `services/settlementStore.ts` — DB orchestration: `writeDayDistances` (writable
+  days only), `settleUser`, `settleAllUsers`.
+- `services/config.ts` — admin-editable challenge dates (`app_config` table),
+  with `constants.ts` as fallback.
 - `services/stravaServer.ts` — **server-side** Strava fetch (activities paginated
   + athlete profile).
 - `services/stravaTokens.ts` — encrypted token vault + `getValidAccessToken`
@@ -218,6 +258,41 @@ left alone; the dead second callback impl (`pages/AuthCallback.tsx`) was removed
   filename), `Skeleton`, plus the revamp features `PersonalHero`,
   `Podium` (Motion-animated pedestal), `CommunityGoal`, `ShareCard`.
 - `scripts/migrate.ts` — one-time JSON → SQLite migration; safe to delete once confirmed migrated.
+
+## Remaining / TODO (as of 2026-07-19)
+
+### Go-live actions (operator, not code)
+- In `/admin` set **Challenge start = 2026-07-15** and **Enforcement start** =
+  the announced go-live day. Both stored in `app_config`.
+- Each user reconnects Strava + syncs once (genesis import backfills history;
+  also required because the token revamp invalidated old localStorage sessions).
+- Reconcile pre-launch sick passes (sub-1km / missing backfill days that were
+  WhatsApp sick claims) via **Day override**.
+- Set `TOKEN_ENCRYPTION_KEY` (64 hex) and `ALLOWED_ORIGINS` in each env's
+  `.env` — the server fails fast without the key.
+
+### Follow-up code/UI work (not yet done)
+- **Surface sick passes in the UI.** `UserStats` now carries `sickDays` /
+  `sickPassesRemaining` and each `DailyRecord` a `status`, but the components
+  don't show them yet: the `ActivityCalendar` heatmap still colors only
+  completed/missed (needs a distinct `sick` color), and `PersonalHero` /
+  leaderboard don't display passes remaining. Data is ready; visuals aren't.
+- **Wordmark rename** (branding pass, still open): "Stride100" is hardcoded in
+  `components/ShareCard.tsx`, `index.html` `<title>`/meta, and About/Support.
+  The new `#HDOR` caption tag is live in ShareCard regardless of the wordmark.
+- **README** timezone note is stale (now IST-anchored, not raw substring).
+
+### Deferred / known debt
+- **Git history** still contains the old committed `db/stride100.db*` — scrub
+  separately if that data is sensitive.
+- **Reverse proxy**: set `app.set('trust proxy', 1)` so the admin-login rate
+  limiter sees the real client IP, not the proxy.
+- **`redirect_uri` `/api/auth/callback`** has no explicit route (works via SPA
+  fall-through); a real route needs Strava app reconfig per env.
+- **Admin Excel vs settlement**: Excel upload sets distances but not `status`,
+  and won't recompute a `settled` day — use Day override for status changes.
+- Code quality: scattered `any`, `@/` vs relative imports, no tests/ESLint,
+  loose `tsconfig` (`strict` off — a dedicated pass would surface real findings).
 
 ## Working agreement for the revamp
 Going through this incrementally, area by area (UI first, then sync/data logic,

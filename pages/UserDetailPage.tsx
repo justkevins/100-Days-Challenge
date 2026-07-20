@@ -7,6 +7,7 @@ import { DailyDistanceChart } from "../components/DailyDistanceChart";
 import { ShareCard } from "../components/ShareCard";
 import { Skeleton } from "../components/Skeleton";
 import { CHALLENGE_START_DATE, CHALLENGE_DURATION_DAYS } from "../constants";
+import { initialsAvatar } from "../utils/avatar";
 import { UserStats } from "../types";
 
 const dayDisplayForDetail = (): string => {
@@ -98,9 +99,8 @@ export const UserDetailPage: React.FC = () => {
             src={stats.avatarUrl}
             alt={stats.name}
             onError={(e) => {
-              e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(
-                stats.name,
-              )}&background=fc4c02&color=fff`;
+              e.currentTarget.onerror = null;
+              e.currentTarget.src = initialsAvatar(stats.name);
             }}
             className="h-16 w-16 rounded-full object-cover ring-4 ring-hairline sm:h-20 sm:w-20"
           />

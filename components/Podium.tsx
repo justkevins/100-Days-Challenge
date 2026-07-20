@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { m } from "motion/react";
 import { UserStats } from "../types";
 import { formatDistance } from "../utils/dateUtils";
+import { initialsAvatar } from "../utils/avatar";
 
 interface Props {
   top: UserStats[]; // up to 3, already in rank order (index 0 = 1st)
@@ -104,9 +105,8 @@ export const Podium: React.FC<Props> = ({ top, sortBy, loggedInUserId }) => {
                     src={user.avatarUrl}
                     alt={user.name}
                     onError={(e) => {
-                      e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(
-                        user.name,
-                      )}&background=fc4c02&color=fff`;
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = initialsAvatar(user.name);
                     }}
                     className={`rounded-full object-cover ring-4 ${meta.ring} ${meta.avatar}`}
                   />

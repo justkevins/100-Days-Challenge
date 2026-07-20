@@ -8,6 +8,7 @@ import {
   SYNC_COOLDOWN_MS,
 } from "../constants";
 import { getLoggedInUser, logout } from "../services/stravaAuth";
+import { initialsAvatar } from "../utils/avatar";
 import { CommunityGoal } from "../components/CommunityGoal";
 import { PersonalHero } from "../components/PersonalHero";
 import { Podium } from "../components/Podium";
@@ -52,8 +53,8 @@ const formatCooldown = (remainingMs: number) => {
 };
 
 // Current challenge day + how many days have elapsed (for the community meter).
-const getChallengeInfo = () => {
-  const start = new Date(CHALLENGE_START_DATE);
+const getChallengeInfo = (startDate: string = CHALLENGE_START_DATE) => {
+  const start = new Date(startDate);
   const today = new Date();
   const startUtc = Date.UTC(start.getFullYear(), start.getMonth(), start.getDate());
   const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
@@ -83,6 +84,9 @@ export const LeaderboardPage: React.FC = () => {
   const [syncing, setSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [now, setNow] = useState(Date.now());
+  const [challengeStart, setChallengeStart] = useState<string>(
+    CHALLENGE_START_DATE,
+  );
 
   const syncStatusRef = React.useRef(syncStatus);
   syncStatusRef.current = syncStatus;
@@ -135,6 +139,11 @@ export const LeaderboardPage: React.FC = () => {
       }
     };
     loadData();
+
+    fetch("/api/config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((c) => c?.challengeStartDate && setChallengeStart(c.challengeStartDate))
+      .catch(() => {});
   }, []);
 
   const handleManualSync = async () => {
@@ -239,7 +248,7 @@ export const LeaderboardPage: React.FC = () => {
 
   const totalCommunityMeters = stats.reduce((acc, c) => acc + c.totalDistance, 0);
   const totalCompletedDays = stats.reduce((acc, c) => acc + c.completedDays, 0);
-  const { display: dayDisplay, elapsedDays } = getChallengeInfo();
+  const { display: dayDisplay, elapsedDays } = getChallengeInfo(challengeStart);
   const possibleDays = stats.length * Math.max(elapsedDays, 1);
 
   const myStats =
@@ -367,9 +376,8 @@ export const LeaderboardPage: React.FC = () => {
                         src={stat.avatarUrl}
                         alt={stat.name}
                         onError={(e) => {
-                          e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(
-                            stat.name,
-                          )}&background=fc4c02&color=fff`;
+                          e.currentTarget.onerror = null;
+                          e.currentTarget.src = initialsAvatar(stat.name);
                         }}
                         className="h-10 w-10 shrink-0 rounded-full object-cover ring-1 ring-hairline"
                       />

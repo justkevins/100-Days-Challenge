@@ -1,7 +1,9 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { toPng } from "html-to-image";
 import { UserStats } from "../types";
-import { formatDistance } from "../utils/dateUtils";
+import { formatDistance, getIstToday, challengeDayNumber } from "../utils/dateUtils";
+import { initialsAvatar } from "../utils/avatar";
+import { CHALLENGE_START_DATE } from "../constants";
 import { LogoMark } from "./Logo";
 
 interface Props {
@@ -31,6 +33,33 @@ const Stat: React.FC<{ value: string; label: string; accent?: boolean }> = ({
 export const ShareCard: React.FC<Props> = ({ stats, rank, dayDisplay }) => {
   const cardRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
+  const [start, setStart] = useState(CHALLENGE_START_DATE);
+  const [copied, setCopied] = useState(false);
+
+  // Real challenge start (admin-editable) so the #HDOR day number is correct.
+  useEffect(() => {
+    fetch("/api/config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((c) => c?.challengeStartDate && setStart(c.challengeStartDate))
+      .catch(() => {});
+  }, []);
+
+  // #HDOR<day>-<today km>/<total km> — the WhatsApp caption.
+  const km = (m: number) => +(m / 1000).toFixed(1);
+  const today = getIstToday();
+  const dayNum = challengeDayNumber(today, start);
+  const todayKm = km(stats.dailyRecords?.[today]?.totalDistance ?? 0);
+  const caption = `#HDOR${dayNum}-${todayKm}/${km(stats.totalDistance)}`;
+
+  const copyCaption = async () => {
+    try {
+      await navigator.clipboard.writeText(caption);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* clipboard blocked — the text is visible to copy manually */
+    }
+  };
 
   const handleDownload = async () => {
     if (!cardRef.current) return;
@@ -89,9 +118,8 @@ export const ShareCard: React.FC<Props> = ({ stats, rank, dayDisplay }) => {
             alt={stats.name}
             crossOrigin="anonymous"
             onError={(e) => {
-              e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(
-                stats.name,
-              )}&background=fc4c02&color=fff`;
+              e.currentTarget.onerror = null;
+              e.currentTarget.src = initialsAvatar(stats.name);
             }}
             className="h-16 w-16 rounded-full object-cover"
             style={{ boxShadow: "0 0 0 3px rgba(252,76,2,0.5)" }}
@@ -143,6 +171,19 @@ export const ShareCard: React.FC<Props> = ({ stats, rank, dayDisplay }) => {
         )}
         {busy ? "Generating…" : "Download share card"}
       </button>
+
+      {/* WhatsApp caption */}
+      <div className="flex w-full max-w-sm items-center gap-2 rounded-xl border border-hairline bg-inset px-3 py-2">
+        <code className="flex-1 truncate font-mono text-sm text-ink" title={caption}>
+          {caption}
+        </code>
+        <button
+          onClick={copyCaption}
+          className="shrink-0 rounded-lg bg-card px-3 py-1.5 text-xs font-semibold text-ink transition-colors hover:text-brand-500"
+        >
+          {copied ? "Copied!" : "Copy"}
+        </button>
+      </div>
     </div>
   );
 };

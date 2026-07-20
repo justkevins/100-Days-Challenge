@@ -2,34 +2,29 @@
 // Single source of truth for deriving challenge stats from a day→record map.
 // Both the activity path (services/processor.ts) and the DB read path
 // (rowsToUserStats in services/dataManager.ts) feed their dailyRecords through
-// here so the streak/completion math can't drift between client and server.
+// here so the streak/completion math can't drift.
 //
-// Domain rules preserved (see CLAUDE.md):
-//  - completion is per stored day's isCompleted flag (the 1km rule is applied
-//    upstream when records are built);
-//  - "today" is the UTC calendar date, matching the prior behaviour of both
-//    implementations (new Date().toISOString() sliced to YYYY-MM-DD);
-//  - current streak counts consecutive completed days backwards from today;
-//    if today isn't done yet (missing or incomplete) it starts from yesterday
-//    instead of zeroing out.
-import { DailyRecord } from "../types";
+// Status-based (sick-pass rules): a day's outcome is its settled `status`.
+//  - `completed` or `sick` continue a streak; `missed` breaks it.
+//  - today still `open` (or absent, pre-first-sync) = grace, doesn't break.
+//  - "today" is the IST calendar date (the challenge's single clock).
+// Records without a `status` (pre-settlement / activity path) fall back to
+// isCompleted, preserving the old behaviour (completed vs missed, today grace).
+import { DailyRecord, DayStatus } from "../types";
+import { MAX_SICK_PASSES } from "../constants";
+import { getIstToday } from "../utils/dateUtils";
 
 export interface ComputedStats {
   totalDistance: number;
   completedDays: number;
   missedDays: number;
+  sickDays: number;
+  sickPassesRemaining: number;
   currentStreak: number;
   longestStreak: number;
   completionRate: number;
 }
 
-// UTC calendar date, YYYY-MM-DD. Kept deliberately UTC-based to match the
-// existing streak behaviour; do not swap for a locale-dependent "today".
-export const getUtcToday = (): string => new Date().toISOString().slice(0, 10);
-
-// +/- one calendar day for a YYYY-MM-DD string, computed in UTC so it never
-// drifts across DST. Streaks walk day-by-day, so a missing day (a gap) counts
-// as not-completed and correctly breaks the run.
 const shiftDay = (dateStr: string, delta: number): string => {
   const [y, m, d] = dateStr.split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
@@ -39,33 +34,48 @@ const shiftDay = (dateStr: string, delta: number): string => {
 const prevDay = (dateStr: string): string => shiftDay(dateStr, -1);
 const nextDay = (dateStr: string): string => shiftDay(dateStr, 1);
 
+// 'absent' = no record for that day. Everything else is a DayStatus.
+type EffStatus = DayStatus | "absent";
+
+const keeps = (s: EffStatus): boolean => s === "completed" || s === "sick";
+
 export const computeStats = (
   dailyRecords: Record<string, DailyRecord>,
-  today: string = getUtcToday(),
+  today: string = getIstToday(),
 ): ComputedStats => {
-  // Only days up to and including today count toward totals/rates.
+  const statusOf = (date: string): EffStatus => {
+    const r = dailyRecords[date];
+    if (!r) return "absent";
+    // Settled outcomes are authoritative. 'open' (or no status) is provisional:
+    // a day with >=1km already logged counts now, even before its cutoff.
+    if (r.status && r.status !== "open") return r.status;
+    if (r.isCompleted) return "completed";
+    return date === today ? "open" : "missed";
+  };
+
   const dates = Object.keys(dailyRecords)
     .filter((d) => d <= today)
     .sort();
 
-  // Totals / completion counts are over the days that actually have a record.
+  // Totals / counts over days that have a record, up to today.
   let totalDistance = 0;
   let completedDays = 0;
   let missedDays = 0;
+  let sickDays = 0;
   for (const date of dates) {
-    const rec = dailyRecords[date];
-    totalDistance += rec.totalDistance;
-    if (rec.isCompleted) completedDays++;
-    else missedDays++;
+    totalDistance += dailyRecords[date].totalDistance;
+    const s = statusOf(date);
+    if (s === "completed") completedDays++;
+    else if (s === "sick") sickDays++;
+    else if (s === "missed") missedDays++;
   }
 
-  // Longest streak: walk the calendar from the first record up to today so a
-  // missing day breaks the run, same rule the current streak uses below.
+  // Longest streak: calendar walk from the first record to today.
   let longestStreak = 0;
   if (dates.length > 0) {
     let temp = 0;
     for (let cursor = dates[0]; cursor <= today; cursor = nextDay(cursor)) {
-      if (dailyRecords[cursor]?.isCompleted) {
+      if (keeps(statusOf(cursor))) {
         temp++;
         longestStreak = Math.max(longestStreak, temp);
       } else {
@@ -74,19 +84,11 @@ export const computeStats = (
     }
   }
 
-  // Current streak: walk backwards from today. Today's own record not being
-  // completed (or not existing yet, e.g. before the day's first sync) is a
-  // grace case — start from yesterday rather than resetting to zero.
+  // Current streak: backwards from today. Today not-yet-kept = grace.
   let currentStreak = 0;
-  let cursor = today;
-  const todayRec = dailyRecords[today];
-  if (todayRec && todayRec.isCompleted) {
+  if (keeps(statusOf(today))) currentStreak++;
+  for (let cursor = prevDay(today); keeps(statusOf(cursor)); cursor = prevDay(cursor)) {
     currentStreak++;
-  }
-  cursor = prevDay(cursor);
-  while (dailyRecords[cursor]?.isCompleted) {
-    currentStreak++;
-    cursor = prevDay(cursor);
   }
 
   const completionRate =
@@ -96,6 +98,8 @@ export const computeStats = (
     totalDistance,
     completedDays,
     missedDays,
+    sickDays,
+    sickPassesRemaining: Math.max(0, MAX_SICK_PASSES - sickDays),
     currentStreak,
     longestStreak,
     completionRate,

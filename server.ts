@@ -28,7 +28,16 @@ import {
   generateExcelTemplate,
   getSyncMeta,
   saveSyncMeta,
+  upsertUser,
+  getUserStats,
+  setDayOverride,
+  clearDayOverride,
 } from "./services/dataManager";
+import {
+  writeDayDistances,
+  settleUser,
+  settleAllUsers,
+} from "./services/settlementStore";
 import {
   saveStravaTokens,
   deleteStravaTokens,
@@ -40,7 +49,8 @@ import {
   fetchAthleteProfile,
   StravaAuthError,
 } from "./services/stravaServer";
-import { processUserActivities } from "./services/processor";
+import { bucketByIstDay } from "./services/processor";
+import { getChallengeConfig, setChallengeConfig } from "./services/config";
 import {
   setAthleteSession,
   clearAthleteSession,
@@ -123,7 +133,7 @@ function corsOrigins(): string[] {
 async function startServer() {
   validateEnv();
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
   const allowedOrigins = corsOrigins();
   console.log("Allowed origins:", allowedOrigins.join(", "));
   app.use(
@@ -137,8 +147,16 @@ async function startServer() {
 
   // API Routes
   app.get("/api/leaderboard", (req, res) => {
-    const data = getLeaderboardData();
-    res.json(data);
+    // Settle everyone first so days past their cutoff (auto-sick / missed) are
+    // reflected even for users who haven't synced.
+    settleAllUsers();
+    res.json(getLeaderboardData());
+  });
+
+  // Public challenge config (dates) — the client reads these instead of
+  // hardcoding constants.
+  app.get("/api/config", (req, res) => {
+    res.json(getChallengeConfig());
   });
 
   const requireAdmin = (req, res, next) => {
@@ -204,15 +222,15 @@ async function startServer() {
         fetchAthleteActivities(accessToken),
       ]);
 
-      // Server derives the numbers — client-submitted stats are ignored.
-      const userStats = processUserActivities(
-        userId,
-        profile.name,
-        profile.avatarUrl,
-        activities,
-      );
+      // Server derives everything. Bucket activities to IST days, write the
+      // distances into days that still accept them (unsettled / pre-cutoff),
+      // then settle — client-submitted stats are ignored entirely.
+      const cfg = getChallengeConfig();
+      upsertUser({ userId, name: profile.name, avatarUrl: profile.avatarUrl });
+      writeDayDistances(userId, bucketByIstDay(activities), cfg, now);
+      settleUser(userId, cfg, now);
+      const userStats = getUserStats(userId);
 
-      saveLeaderboardData([userStats]);
       const syncedAt = new Date(now).toISOString();
       syncMeta[userId] = syncedAt;
       saveSyncMeta(syncMeta);
@@ -485,6 +503,39 @@ async function startServer() {
 
   app.get("/api/admin/me", requireAdmin, (req, res) => {
     res.json({ role: "admin" });
+  });
+
+  app.get("/api/admin/config", requireAdmin, (req, res) => {
+    res.json(getChallengeConfig());
+  });
+
+  app.put("/api/admin/config", requireAdmin, (req, res) => {
+    try {
+      res.json(setChallengeConfig(req.body || {}));
+    } catch (e: any) {
+      res.status(400).json({ error: e.message || "Invalid config" });
+    }
+  });
+
+  // Force (or clear) a single day's status for a user. `status: "clear"`
+  // unlocks the day so settlement re-decides it. Re-settles the user afterward
+  // so downstream open days reflect the new sick-pass budget.
+  app.post("/api/admin/day-override", requireAdmin, (req, res) => {
+    const { userId, date, status } = req.body || {};
+    if (!userId || !/^\d{4}-\d{2}-\d{2}$/.test(String(date || ""))) {
+      return res.status(400).json({ error: "userId and valid date required" });
+    }
+    if (status === "clear") {
+      clearDayOverride(String(userId), date);
+    } else if (["completed", "sick", "missed"].includes(status)) {
+      setDayOverride({ userId: String(userId), date, status });
+    } else {
+      return res
+        .status(400)
+        .json({ error: "status must be completed|sick|missed|clear" });
+    }
+    settleUser(String(userId), getChallengeConfig(), Date.now());
+    res.json(getUserStats(String(userId)));
   });
 
   // Vite middleware for development

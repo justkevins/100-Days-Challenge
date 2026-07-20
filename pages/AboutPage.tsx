@@ -1,21 +1,34 @@
 import React from "react";
-import { MIN_DISTANCE_METERS, CHALLENGE_DURATION_DAYS } from "../constants";
+import {
+  MIN_DISTANCE_METERS,
+  CHALLENGE_DURATION_DAYS,
+  MAX_SICK_PASSES,
+  DAILY_DEADLINE_HOUR,
+} from "../constants";
+
+const KM = MIN_DISTANCE_METERS / 1000;
+const DEADLINE = `${DAILY_DEADLINE_HOUR}:00 AM IST`;
 
 const rules = [
   {
     icon: "🏃",
-    title: `Move ${MIN_DISTANCE_METERS / 1000} km every day`,
-    body: "Run, walk, or hike at least the daily minimum. Multiple short activities in one day add up toward your total.",
+    title: `Move ${KM} km every day`,
+    body: "Run, walk, or hike at least the daily minimum. Several short activities in one day all add up toward your total.",
   },
   {
-    icon: "⌚",
-    title: "Track it on Strava",
-    body: "Record your activity on Strava, then hit Sync. Manual entries are discouraged but allowed if your GPS fails.",
+    icon: "⏰",
+    title: `Log before ${DEADLINE}`,
+    body: `Record on Strava, then hit Sync before ${DEADLINE} the next morning. No backlogs or bulk updates — once the deadline passes, the day is locked.`,
+  },
+  {
+    icon: "🎟️",
+    title: `${MAX_SICK_PASSES} sick passes`,
+    body: `Can't run, or forget to log in time? A miss uses one of your ${MAX_SICK_PASSES} sick passes and keeps your streak alive. They're limited — spend them wisely.`,
   },
   {
     icon: "🔥",
-    title: "Consistency wins",
-    body: "The leaderboard ranks by days completed first, then total distance. Show up every day to climb.",
+    title: "Keep the streak",
+    body: "Your streak counts consecutive completed days — and sick-pass days keep it going. Run out of passes and miss a day, the streak resets, but you stay on the board.",
   },
 ];
 
@@ -37,8 +50,10 @@ export const AboutPage: React.FC = () => {
             <span className="text-gradient-brand">one day at a time</span>
           </h1>
           <p className="mt-3 text-lg text-ink-secondary">
-            Stride100 is a community challenge to keep you moving every single
-            day for {CHALLENGE_DURATION_DAYS} days. Simple goal, powerful habit.
+            A community challenge to keep you moving every single day for{" "}
+            {CHALLENGE_DURATION_DAYS} days. Log {KM} km a day before{" "}
+            {DEADLINE} — with {MAX_SICK_PASSES} sick passes for the days life gets
+            in the way.
           </p>
         </div>
       </div>
@@ -48,7 +63,7 @@ export const AboutPage: React.FC = () => {
         <h2 className="mb-4 text-2xl font-black tracking-tight text-ink">
           The rules
         </h2>
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2">
           {rules.map((rule, i) => (
             <div
               key={i}
@@ -70,12 +85,25 @@ export const AboutPage: React.FC = () => {
           How it works
         </h2>
         <p className="text-ink-secondary">
-          The app connects to Strava to read your activities. We use the local
-          date of each activity so time zones stay fair — a late-night run counts
-          for the day you actually ran it. Several short walks in one day all
-          count toward your daily total.
+          The app connects to Strava to read your activities and buckets each run
+          by its IST calendar day, so the challenge runs on one clock for everyone
+          — even runs logged while travelling. Each day settles at {DEADLINE} the
+          next morning: log {KM} km in time and you're marked complete; miss it
+          and a sick pass covers you, until you run out.
         </p>
         <div className="mt-5 flex gap-3 rounded-xl bg-inset p-4">
+          <span className="text-xl">💬</span>
+          <p className="text-sm text-ink-secondary">
+            <span className="font-semibold text-ink">Share your day:</span> your
+            detail page generates a{" "}
+            <code className="rounded bg-card px-1.5 py-0.5 font-mono text-xs text-ink">
+              #HDOR
+            </code>{" "}
+            caption (day number · today's km · total km) to copy straight into the
+            group chat.
+          </p>
+        </div>
+        <div className="mt-3 flex gap-3 rounded-xl bg-inset p-4">
           <span className="text-xl">🔒</span>
           <p className="text-sm text-ink-secondary">
             <span className="font-semibold text-ink">Privacy:</span> we only read
