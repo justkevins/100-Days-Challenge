@@ -54,9 +54,13 @@ export const settleDays = (
       status = d.status; // already frozen, stays frozen
       settled = true;
     } else if (d.date < opts.enforcementStartDate) {
-      // Backfill zone: Strava truth only, no auto-sick.
+      // Backfill / onboarding zone: this is the import window, so days are NEVER
+      // frozen — they stay writable and re-derive their status from the latest
+      // Strava truth on every sync. Freezing here (settled=true) would reject a
+      // run logged or fetched after the first settle, which is the "missing run"
+      // bug. No auto-sick; streak/sick are gated off pre-enforcement anyway.
       status = d.distance >= opts.minDistance ? "completed" : "missed";
-      settled = true;
+      settled = false;
     } else if (opts.nowMs >= dayCutoffUtcMs(d.date)) {
       // Live zone, past cutoff → freeze.
       if (d.distance >= opts.minDistance) status = "completed";

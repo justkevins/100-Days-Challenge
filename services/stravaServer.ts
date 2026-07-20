@@ -3,7 +3,6 @@
 // the server does, keyed off an authenticated session, so leaderboard numbers
 // are derived from Strava rather than trusted from the client.
 import { StravaActivity, ActivityType } from "../types";
-import { CHALLENGE_START_DATE } from "../constants";
 
 const STRAVA_API_BASE = "https://www.strava.com/api/v3";
 const PER_PAGE = 200; // Strava's max
@@ -58,10 +57,9 @@ export const fetchAthleteProfile = async (
 // StravaActivity shape (distance already in meters).
 export const fetchAthleteActivities = async (
   accessToken: string,
+  startDate: string,
 ): Promise<StravaActivity[]> => {
-  const afterTimestamp = Math.floor(
-    new Date(CHALLENGE_START_DATE).getTime() / 1000,
-  );
+  const afterTimestamp = Math.floor(new Date(startDate).getTime() / 1000);
 
   const all: StravaActivity[] = [];
 

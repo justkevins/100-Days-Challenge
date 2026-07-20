@@ -42,7 +42,16 @@ const keeps = (s: EffStatus): boolean => s === "completed" || s === "sick";
 export const computeStats = (
   dailyRecords: Record<string, DailyRecord>,
   today: string = getIstToday(),
+  enforcementStartDate?: string,
 ): ComputedStats => {
+  // A day only feeds the streak / sick-pass rules once the *live* challenge has
+  // started (date >= enforcementStartDate). Days before it are display-only:
+  // their distance still shows, but they neither build nor break a streak and
+  // never spend a sick pass. If no enforcement date is given, every day is live
+  // (preserves the old behaviour for callers that don't pass one).
+  const isLive = (date: string): boolean =>
+    !enforcementStartDate || date >= enforcementStartDate;
+
   const statusOf = (date: string): EffStatus => {
     const r = dailyRecords[date];
     if (!r) return "absent";
@@ -66,7 +75,7 @@ export const computeStats = (
     totalDistance += dailyRecords[date].totalDistance;
     const s = statusOf(date);
     if (s === "completed") completedDays++;
-    else if (s === "sick") sickDays++;
+    else if (s === "sick" && isLive(date)) sickDays++;
     else if (s === "missed") missedDays++;
   }
 
@@ -75,7 +84,9 @@ export const computeStats = (
   if (dates.length > 0) {
     let temp = 0;
     for (let cursor = dates[0]; cursor <= today; cursor = nextDay(cursor)) {
-      if (keeps(statusOf(cursor))) {
+      // Pre-enforcement days reset the run, so the streak starts fresh on the
+      // enforcement date rather than inheriting backfill history.
+      if (isLive(cursor) && keeps(statusOf(cursor))) {
         temp++;
         longestStreak = Math.max(longestStreak, temp);
       } else {
@@ -84,10 +95,15 @@ export const computeStats = (
     }
   }
 
-  // Current streak: backwards from today. Today not-yet-kept = grace.
+  // Current streak: backwards from today. Today not-yet-kept = grace. The walk
+  // stops at the enforcement boundary, so before it every streak reads 0.
   let currentStreak = 0;
-  if (keeps(statusOf(today))) currentStreak++;
-  for (let cursor = prevDay(today); keeps(statusOf(cursor)); cursor = prevDay(cursor)) {
+  if (isLive(today) && keeps(statusOf(today))) currentStreak++;
+  for (
+    let cursor = prevDay(today);
+    isLive(cursor) && keeps(statusOf(cursor));
+    cursor = prevDay(cursor)
+  ) {
     currentStreak++;
   }
 

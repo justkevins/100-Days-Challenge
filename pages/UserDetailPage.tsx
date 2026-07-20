@@ -10,8 +10,8 @@ import { CHALLENGE_START_DATE, CHALLENGE_DURATION_DAYS } from "../constants";
 import { initialsAvatar } from "../utils/avatar";
 import { UserStats } from "../types";
 
-const dayDisplayForDetail = (): string => {
-  const start = new Date(CHALLENGE_START_DATE);
+const dayDisplayForDetail = (startDate: string): string => {
+  const start = new Date(startDate);
   const today = new Date();
   const startUtc = Date.UTC(start.getFullYear(), start.getMonth(), start.getDate());
   const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
@@ -27,6 +27,7 @@ export const UserDetailPage: React.FC = () => {
   const [stats, setStats] = useState<UserStats | null>(null);
   const [rank, setRank] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
+  const [challengeStart, setChallengeStart] = useState(CHALLENGE_START_DATE);
 
   useEffect(() => {
     const loadUserStats = async () => {
@@ -55,6 +56,11 @@ export const UserDetailPage: React.FC = () => {
       }
     };
     loadUserStats();
+
+    fetch("/api/config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((c) => c?.challengeStartDate && setChallengeStart(c.challengeStartDate))
+      .catch(() => {});
   }, [userId]);
 
   if (loading) {
@@ -165,13 +171,19 @@ export const UserDetailPage: React.FC = () => {
 
       {/* Daily distance */}
       <div className="rounded-2xl border border-hairline bg-card p-4 sm:p-6">
-        <DailyDistanceChart dailyRecords={stats.dailyRecords} />
+        <DailyDistanceChart
+          dailyRecords={stats.dailyRecords}
+          challengeStart={challengeStart}
+        />
       </div>
 
       {/* Heatmap */}
       <div className="rounded-2xl border border-hairline bg-card p-4 sm:p-6">
         <h3 className="mb-5 text-lg font-bold text-ink">Consistency heatmap</h3>
-        <ActivityCalendar dailyRecords={stats.dailyRecords} />
+        <ActivityCalendar
+          dailyRecords={stats.dailyRecords}
+          challengeStart={challengeStart}
+        />
       </div>
 
       {/* Share card */}
@@ -180,7 +192,7 @@ export const UserDetailPage: React.FC = () => {
         <p className="mb-5 text-sm text-ink-secondary">
           Download a card to post on your socials.
         </p>
-        <ShareCard stats={stats} rank={rank} dayDisplay={dayDisplayForDetail()} />
+        <ShareCard stats={stats} rank={rank} dayDisplay={dayDisplayForDetail(challengeStart)} />
       </div>
     </div>
   );

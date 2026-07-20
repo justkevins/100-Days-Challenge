@@ -136,7 +136,11 @@ const stmtDeleteTokens = db.prepare(
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 // Converts flat DB rows back into the UserStats shape your React app expects
-const rowsToUserStats = (users: any[], records: any[]): UserStats[] => {
+const rowsToUserStats = (
+  users: any[],
+  records: any[],
+  enforcementStartDate?: string,
+): UserStats[] => {
   const recordMap: Record<string, Record<string, DailyRecord>> = {};
 
   records.forEach(r => {
@@ -153,7 +157,8 @@ const rowsToUserStats = (users: any[], records: any[]): UserStats[] => {
   return users.map(u => {
     const dailyRecords = recordMap[u.user_id] || {};
     // Shared calculator — same streak/completion math as the activity path.
-    const stats = computeStats(dailyRecords);
+    // Enforcement date gates streak/sick to the live zone (display-only before).
+    const stats = computeStats(dailyRecords, undefined, enforcementStartDate);
 
     return {
       userId: u.user_id,
@@ -167,10 +172,10 @@ const rowsToUserStats = (users: any[], records: any[]): UserStats[] => {
 
 // ── Public API (same shape as before — server.ts needs zero changes) ──────────
 
-export const getLeaderboardData = (): UserStats[] => {
+export const getLeaderboardData = (enforcementStartDate?: string): UserStats[] => {
   const users = db.prepare('SELECT * FROM users').all();
   const records = db.prepare('SELECT * FROM daily_records').all();
-  return rowsToUserStats(users, records);
+  return rowsToUserStats(users, records, enforcementStartDate);
 };
 
 // Atomic transaction — the fix for the race condition
@@ -359,16 +364,22 @@ export const setDayOverride = (o: {
 export const clearDayOverride = (userId: string, date: string) =>
   stmtClearOverride.run(userId, date);
 
-export const getUserStats = (userId: string): UserStats | null => {
+export const getUserStats = (
+  userId: string,
+  enforcementStartDate?: string,
+): UserStats | null => {
   const users = stmtUserRow.all(userId);
   if (!users.length) return null;
   const records = stmtUserRecords.all(userId);
-  return rowsToUserStats(users, records)[0] ?? null;
+  return rowsToUserStats(users, records, enforcementStartDate)[0] ?? null;
 };
 
 // ── Excel import/export (unchanged logic, just wired to SQLite now) ───────────
 
-export const parseExcelFile = (buffer: Buffer): UserStats[] => {
+export const parseExcelFile = (
+  buffer: Buffer,
+  startDate: string = CHALLENGE_START_DATE,
+): UserStats[] => {
   const workbook = XLSX.read(buffer, { type: 'buffer' });
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
   const jsonData = XLSX.utils.sheet_to_json(sheet);
@@ -384,9 +395,9 @@ export const parseExcelFile = (buffer: Buffer): UserStats[] => {
       if (!key.startsWith('Day ')) return;
       const dayNum = parseInt(key.replace('Day ', ''));
       const distance = parseFloat(row[key]);
-      const startDate = new Date(CHALLENGE_START_DATE);
-      startDate.setDate(startDate.getDate() + (dayNum - 1));
-      const dateStr = startDate.toISOString().split('T')[0];
+      const dayDate = new Date(startDate);
+      dayDate.setDate(dayDate.getDate() + (dayNum - 1));
+      const dateStr = dayDate.toISOString().split('T')[0];
       const isCompleted = !isNaN(distance) && distance >= 1.0;
 
       if (isCompleted) { totalDistanceKm += distance; daysCompleted++; tempStreak++; }
@@ -418,10 +429,13 @@ export const parseExcelFile = (buffer: Buffer): UserStats[] => {
   });
 };
 
-export const generateExcelTemplate = (data: UserStats[] = []): Buffer => {
+export const generateExcelTemplate = (
+  data: UserStats[] = [],
+  startDateStr: string = CHALLENGE_START_DATE,
+): Buffer => {
   const headers = ['User ID', 'Name', ...Array.from({ length: 100 }, (_, i) => `Day ${i + 1}`)];
   const wsData = [headers];
-  const startDate = new Date(CHALLENGE_START_DATE);
+  const startDate = new Date(startDateStr);
 
   (data.length ? data : [{ userId: 'user-example', name: 'Example User', dailyRecords: {} } as any]).forEach(user => {
     const row: any[] = [user.userId, user.name];

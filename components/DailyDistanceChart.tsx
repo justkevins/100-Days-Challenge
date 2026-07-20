@@ -14,6 +14,7 @@ import { useTheme } from "../contexts/ThemeContext";
 
 interface Props {
   dailyRecords: Record<string, DailyRecord>;
+  challengeStart?: string;
 }
 
 const DAY_MS = 86400000;
@@ -46,14 +47,17 @@ const Chip: React.FC<{ label: string; value: string }> = ({ label, value }) => (
   </div>
 );
 
-export const DailyDistanceChart: React.FC<Props> = ({ dailyRecords }) => {
+export const DailyDistanceChart: React.FC<Props> = ({
+  dailyRecords,
+  challengeStart = CHALLENGE_START_DATE,
+}) => {
   const { isDark } = useTheme();
   const gid = useId();
 
   const start = useMemo(() => {
-    const [y, m, d] = CHALLENGE_START_DATE.split("-").map(Number);
+    const [y, m, d] = challengeStart.split("-").map(Number);
     return new Date(y, m - 1, d);
-  }, []);
+  }, [challengeStart]);
 
   const data = useMemo(() => {
     const weeks = new Map<number, { km: number; completed: number; days: number }>();

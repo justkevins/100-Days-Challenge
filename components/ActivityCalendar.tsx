@@ -5,6 +5,7 @@ import { generateChallengeDates } from "../utils/dateUtils";
 
 interface Props {
   dailyRecords: Record<string, DailyRecord>;
+  challengeStart?: string;
 }
 
 type CellState = "upcoming" | "empty" | "attempt" | "t1" | "t2" | "t3" | "t4";
@@ -65,13 +66,16 @@ const monthLabel = (dateStr: string): string => {
 
 const WEEKDAYS = ["Mon", "", "Wed", "", "Fri", "", "Sun"];
 
-export const ActivityCalendar: React.FC<Props> = ({ dailyRecords }) => {
+export const ActivityCalendar: React.FC<Props> = ({
+  dailyRecords,
+  challengeStart = CHALLENGE_START_DATE,
+}) => {
   const [hovered, setHovered] = useState<Cell | null>(null);
 
   const { weeks, months, counts, tracked } = useMemo(() => {
     const today = localToday();
     const allDates = generateChallengeDates(
-      CHALLENGE_START_DATE,
+      challengeStart,
       CHALLENGE_DURATION_DAYS,
     );
 
@@ -132,7 +136,7 @@ export const ActivityCalendar: React.FC<Props> = ({ dailyRecords }) => {
     });
 
     return { weeks, months, counts, tracked };
-  }, [dailyRecords]);
+  }, [dailyRecords, challengeStart]);
 
   const legend: { key: CellState; label: string; count: number }[] = [
     { key: "t3", label: "Completed", count: counts.completed },

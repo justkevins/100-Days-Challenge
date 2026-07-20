@@ -150,7 +150,7 @@ async function startServer() {
     // Settle everyone first so days past their cutoff (auto-sick / missed) are
     // reflected even for users who haven't synced.
     settleAllUsers();
-    res.json(getLeaderboardData());
+    res.json(getLeaderboardData(getChallengeConfig().enforcementStartDate));
   });
 
   // Public challenge config (dates) — the client reads these instead of
@@ -216,20 +216,22 @@ async function startServer() {
     }
 
     try {
+      // Fetch from the admin-configured challenge start, not a baked-in date,
+      // so the window follows the current challenge.
+      const cfg = getChallengeConfig();
       const accessToken = await getValidAccessToken(userId);
       const [profile, activities] = await Promise.all([
         fetchAthleteProfile(accessToken),
-        fetchAthleteActivities(accessToken),
+        fetchAthleteActivities(accessToken, cfg.challengeStartDate),
       ]);
 
       // Server derives everything. Bucket activities to IST days, write the
       // distances into days that still accept them (unsettled / pre-cutoff),
       // then settle — client-submitted stats are ignored entirely.
-      const cfg = getChallengeConfig();
       upsertUser({ userId, name: profile.name, avatarUrl: profile.avatarUrl });
       writeDayDistances(userId, bucketByIstDay(activities), cfg, now);
       settleUser(userId, cfg, now);
-      const userStats = getUserStats(userId);
+      const userStats = getUserStats(userId, cfg.enforcementStartDate);
 
       const syncedAt = new Date(now).toISOString();
       syncMeta[userId] = syncedAt;
@@ -449,8 +451,9 @@ async function startServer() {
         // We need to merge the uploaded data with existing data to preserve avatars/metadata if missing in Excel
         // But the requirement says Admin "changes" data.
         // Strategy: Parse Excel -> Update matching users in DB.
-        const currentData = getLeaderboardData();
-        const newData = parseExcelFile(req.file.buffer);
+        const cfg = getChallengeConfig();
+        const currentData = getLeaderboardData(cfg.enforcementStartDate);
+        const newData = parseExcelFile(req.file.buffer, cfg.challengeStartDate);
 
         // Create a map of current data for quick lookup
         const currentMap = new Map(currentData.map((u) => [u.userId, u]));
@@ -484,8 +487,9 @@ async function startServer() {
 
   app.get("/api/admin/export", requireAdmin, (req, res) => {
     try {
-      const currentData = getLeaderboardData();
-      const buffer = generateExcelTemplate(currentData); // Now passes actual data
+      const cfg = getChallengeConfig();
+      const currentData = getLeaderboardData(cfg.enforcementStartDate);
+      const buffer = generateExcelTemplate(currentData, cfg.challengeStartDate); // Now passes actual data
       res.setHeader(
         "Content-Disposition",
         'attachment; filename="leaderboard_data.xlsx"',
@@ -534,8 +538,9 @@ async function startServer() {
         .status(400)
         .json({ error: "status must be completed|sick|missed|clear" });
     }
-    settleUser(String(userId), getChallengeConfig(), Date.now());
-    res.json(getUserStats(String(userId)));
+    const cfg = getChallengeConfig();
+    settleUser(String(userId), cfg, Date.now());
+    res.json(getUserStats(String(userId), cfg.enforcementStartDate));
   });
 
   // Vite middleware for development
