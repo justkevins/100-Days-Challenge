@@ -12,6 +12,13 @@ dist
 dist-ssr
 *.local
 .env
+.env.qa
+.env.prod
+
+# SQLite database + WAL sidecars (real user data — never commit)
+db/*.db
+db/*.db-shm
+db/*.db-wal
 
 # Editor directories and files
 .vscode/*

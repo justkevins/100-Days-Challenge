@@ -7,7 +7,6 @@ import { AboutPage } from "./pages/AboutPage";
 import { AuthCallbackPage } from "./pages/AuthCallbackPage";
 
 import { AdminPage } from "./pages/AdminPage";
-import AuthCallback from "./pages/AuthCallback";
 import { Support } from "./pages/Support";
 import { getLoggedInUser } from "./services/stravaAuth";
 import { isWhitelistedAdminAthlete } from "./utils/admin";
@@ -64,7 +63,6 @@ const App: React.FC = () => {
             path="/admin"
             element={canAccessAdmin ? <AdminPage /> : <Navigate to="/" />}
           />
-          <Route path="/auth/callback" element={<AuthCallback />} />
           <Route path="/support" element={<Support />} />
         </Routes>
       </Layout>

@@ -3,41 +3,34 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Stride100 — a 100-day running & walking consistency challenge, powered by Strava."
+    />
+    <meta name="theme-color" content="#0a0a0b" />
     <title>Stride100 Challenge</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <style>
-      /* Custom scrollbar for webkit */
-      ::-webkit-scrollbar {
-        width: 8px;
-        height: 8px;
-      }
-      ::-webkit-scrollbar-track {
-        background: #f1f1f1;
-      }
-      ::-webkit-scrollbar-thumb {
-        background: #cbd5e1;
-        border-radius: 4px;
-      }
-      ::-webkit-scrollbar-thumb:hover {
-        background: #94a3b8;
-      }
-    </style>
-  <script type="importmap">
-{
-  "imports": {
-    "react": "https://esm.sh/react@^19.2.4",
-    "react-dom/": "https://esm.sh/react-dom@^19.2.4/",
-    "react/": "https://esm.sh/react@^19.2.4/",
-    "recharts": "https://esm.sh/recharts@^3.7.0",
-    "date-fns": "https://esm.sh/date-fns@^4.1.0",
-    "react-router-dom": "https://esm.sh/react-router-dom@^7.13.0"
-  }
-}
-</script>
-<link rel="stylesheet" href="/index.css">
-</head>
-  <body class="bg-slate-50 text-slate-900 antialiased selection:bg-orange-100 selection:text-orange-600">
+    <!-- Favicon: the "Route" logo mark on a dark tile (keep in sync with components/Logo.tsx) -->
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%23141416'/%3E%3Cpolyline points='20,74 40,58 56,66 80,30' fill='none' stroke='%23fc4c02' stroke-width='11' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='20' cy='74' r='5.5' fill='%23fc4c02' opacity='0.5'/%3E%3Ccircle cx='80' cy='30' r='9' fill='%23fc4c02'/%3E%3C/svg%3E"
+    />
+    <!-- No-flash theme init: runs before first paint, dark is the default. -->
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem("stride100-theme");
+          var dark = stored !== "light"; // default = dark
+          var el = document.documentElement;
+          el.classList.toggle("dark", dark);
+          el.style.backgroundColor = dark ? "#0a0a0b" : "#f5f6f8";
+        } catch (e) {
+          document.documentElement.classList.add("dark");
+        }
+      })();
+    </script>
+  </head>
+  <body>
     <div id="root"></div>
-  <script type="module" src="/index.tsx"></script>
-</body>
+    <script type="module" src="/index.tsx"></script>
+  </body>
 </html>
