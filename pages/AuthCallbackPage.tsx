@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { handleAuthCallback } from "../services/stravaAuth";
 
 interface Props {
@@ -11,18 +11,26 @@ export const AuthCallbackPage: React.FC<Props> = ({ code, onSuccess }) => {
     "loading",
   );
   const [errorMsg, setErrorMsg] = useState("");
+  // OAuth codes are single-use. Guard against React StrictMode's dev
+  // double-invoke of effects, which would consume the code twice → 400.
+  const exchanged = useRef(false);
 
   useEffect(() => {
+    if (exchanged.current) return;
+    exchanged.current = true;
     const exchangeToken = async () => {
       try {
         await handleAuthCallback(code);
         setStatus("success");
-        window.history.replaceState({}, document.title, window.location.pathname);
+        // Reset to app root so the ugly /api/auth/callback path doesn't linger.
+        window.history.replaceState({}, document.title, "/");
         onSuccess();
       } catch (err: any) {
         console.error(err);
         setStatus("error");
         setErrorMsg(err.message || "Unknown authentication error");
+        // Strip the (now-dead) code from the URL so a reload/HMR can't retry it.
+        window.history.replaceState({}, document.title, window.location.pathname);
       }
     };
     exchangeToken();

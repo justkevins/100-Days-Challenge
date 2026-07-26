@@ -52,6 +52,28 @@ export const fetchAthleteProfile = async (
   };
 };
 
+// The athlete's club memberships. Used to gate login to members of the
+// challenge's Strava club — a non-member never gets a session. Needs the
+// `read` scope (broader than activity:read_all), so the OAuth scope string
+// must request it.
+export const fetchAthleteClubs = async (
+  accessToken: string,
+): Promise<{ id: string; name: string }[]> => {
+  const response = await fetch(`${STRAVA_API_BASE}/athlete/clubs`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+
+  if (!response.ok) {
+    if (response.status === 401) throw new StravaAuthError();
+    throw new Error(
+      `Failed to fetch athlete clubs from Strava (status ${response.status})`,
+    );
+  }
+
+  const data = (await response.json()) as any[];
+  return data.map((c) => ({ id: String(c.id), name: c.name }));
+};
+
 // Fetches all of the athlete's activities since the challenge start, paging
 // until Strava returns a short/empty page. Maps raw Strava rows to our
 // StravaActivity shape (distance already in meters).

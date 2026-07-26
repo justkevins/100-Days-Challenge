@@ -17,7 +17,8 @@ export const initiateStravaAuth = () => {
     redirect_uri: `${window.location.origin}/api/auth/callback`,
     response_type: "code",
     approval_prompt: "auto",
-    scope: "activity:read_all", // Request access to activities
+    // `read` needed for /athlete/clubs (club-membership gate); activity:read_all for activities.
+    scope: "read,activity:read_all",
   });
 
   window.location.href = `https://www.strava.com/oauth/authorize?${params.toString()}`;
@@ -35,7 +36,15 @@ export const handleAuthCallback = async (code: string) => {
   });
 
   if (!response.ok) {
-    throw new Error("Failed to exchange token");
+    // Surface the server's reason (e.g. not a club member) instead of a generic error.
+    let message = "Failed to exchange token";
+    try {
+      const err = await response.json();
+      if (err?.message) message = err.message;
+    } catch {
+      // non-JSON body — keep default
+    }
+    throw new Error(message);
   }
 
   const data = await response.json();

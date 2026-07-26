@@ -47,6 +47,7 @@ import {
 import {
   fetchAthleteActivities,
   fetchAthleteProfile,
+  fetchAthleteClubs,
   StravaAuthError,
 } from "./services/stravaServer";
 import { bucketByIstDay } from "./services/processor";
@@ -392,6 +393,29 @@ async function startServer() {
       const athleteId = data.athlete?.id ? String(data.athlete.id) : null;
       if (!athleteId) {
         return res.status(400).json({ error: "Strava returned no athlete" });
+      }
+
+      // Club gate: only members of the challenge's Strava club get in. Needs
+      // the `read` scope (requested in stravaAuth.ts). If STRAVA_CLUB_ID is
+      // unset we skip the check (open access) rather than lock everyone out.
+      const clubId = process.env.STRAVA_CLUB_ID;
+      if (clubId) {
+        try {
+          const clubs = await fetchAthleteClubs(data.access_token);
+          const isMember = clubs.some((c) => c.id === String(clubId));
+          if (!isMember) {
+            return res.status(403).json({
+              error: "not_in_club",
+              message:
+                "You must be a member of the challenge's Strava club to join.",
+            });
+          }
+        } catch (e) {
+          console.error("Club membership check failed:", e);
+          return res
+            .status(502)
+            .json({ error: "Could not verify club membership" });
+        }
       }
 
       try {

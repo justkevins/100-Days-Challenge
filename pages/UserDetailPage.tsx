@@ -142,7 +142,7 @@ export const UserDetailPage: React.FC = () => {
       </div>
 
       {/* Stat tiles */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-5">
         <StatCard
           tone="brand"
           label="Days completed"
@@ -166,6 +166,13 @@ export const UserDetailPage: React.FC = () => {
           label="Consistency"
           value={<AnimatedCounter value={Math.round(stats.completionRate)} suffix="%" />}
           subValue="Completion rate"
+        />
+        <StatCard
+          label="Days missed"
+          value={<AnimatedCounter value={stats.missedDays} />}
+          subValue={`${stats.sickPassesRemaining} sick ${
+            stats.sickPassesRemaining === 1 ? "pass" : "passes"
+          } left`}
         />
       </div>
 
